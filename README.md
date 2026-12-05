@@ -11,6 +11,8 @@ Grafana 설정, Loki 로그, Prometheus 시계열은 이름이 고정된 외부 
 
 경주벚꽃마라톤 수동 수집기는 대회요강과 같은 회차의 접수 공지를 대조해 종목별 마지막 정상값을 별도 SQLite에 보관한다. 신규 회차와 유효한 변경은 실행 결과 JSON에서 확인할 수 있다.
 
+로컬 웹의 **크롤링 대상 대회관리**에서 대회를 등록하고 선택한 활성 대회만 수동 갱신한다. 일정, 검증 이력과 알림 후보는 웹 전용 SQLite에 보관한다. 대회 접수·기록 대시보드와 참여 후기 탭은 준비 중이다.
+
 ## 구조
 
 ```mermaid
@@ -41,6 +43,31 @@ flowchart TD
 ```
 
 배치 진입점은 `src/main.py`, 로그와 메트릭 구현은 `src/common/`, 스택 설정은 `infra/monitoring/`에 있다. Pushgateway 주소는 호스트에서 기본값 `http://localhost:9091`을 사용한다. 같은 Compose 네트워크에서 배치를 실행할 때는 `PUSHGATEWAY_URL=http://pushgateway:9091`로 지정한다.
+
+## 로컬 웹 대회관리
+
+```mermaid
+flowchart LR
+    UI["대회 선택 · 정보 갱신"] --> B["ID 재확인 · 중복 및 동시 요청 차단"]
+    B --> A["활성 대회와 지원 URL 쌍 확인"]
+    A --> C["경주 수집기 · 기본 fixture"]
+    C --> T["대회별 트랜잭션"]
+    T --> D["SQLite · 정상 일정 + 실행 이력 및 후보"]
+    C -->|오류| F["실패 기록 · 이전 정상 일정 보존"]
+    D --> UI
+```
+
+저장소 루트에서 `python -m src.race_web`을 실행하고 `http://127.0.0.1:8040`을 연다. 기본 개발 DB는 `~/.tritrack-web/development.sqlite`다. 독립 검증은 다음처럼 새 임시 DB를 사용한다.
+
+```bash
+test_dir=$(mktemp -d)
+python -m src.race_web --db "$test_dir/test.sqlite" --port 8041 --fixture fixtures/cherry
+```
+
+1. 대회명과 공식 요강·공지 URL을 등록한다. 경주 수집기는 `https://www.cherrymarathon.co.kr/info/index01.php`와 `https://www.cherrymarathon.co.kr/community/index01.php` 쌍에 연결된다. 다른 URL 조합은 수집 미지원으로 표시한다.
+2. 행 앞의 체크박스로 대회를 선택한 후 목록 상단의 **정보 갱신**을 누른다. 기본은 fixture 검사다. **실사이트 1회**를 체크하면 그 요청에 한해 기존 수집기의 허용 주소만 읽는다. fixture·실사이트 일정은 구분해 보관한다.
+3. 대회명을 클릭해 등록 정보와 활성 상태를 수정하거나 이력·일정·후보를 조회한다. 비활성화해도 기존 이력은 남는다. 후보는 신규 회차 또는 종목별 이전값과 새값으로 표시한다.
+4. 같은 DB의 갱신·등록 수정은 파일 잠금으로 직렬화한다. 같은 요청 ID는 재시작 뒤에도 재실행하지 않는다. 한 대회의 일정과 후보를 같은 트랜잭션으로 저장하며, 수집 실패는 이력에 기록하고 다음 선택 대회를 처리한다. 실행 도중 프로세스가 종료되면 저장된 결과를 확인한 뒤 남은 대회를 새 요청으로 선택한다.
 
 ## 경주벚꽃마라톤 수동 수집
 

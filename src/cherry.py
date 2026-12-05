@@ -34,44 +34,49 @@ def run(db_path, load, now=None):
         return dict(status="failed", error=str(exc), candidates=[])
     if not rows:
         return dict(status="empty", candidates=[])
-    candidates, review = [], []
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(db_path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""CREATE TABLE IF NOT EXISTS races(
-            source_id TEXT, edition INTEGER, course TEXT, details TEXT NOT NULL,
-            source_url TEXT NOT NULL, collected_at TEXT NOT NULL,
-            PRIMARY KEY(source_id, edition, course))""")
-        db.execute("""CREATE TABLE IF NOT EXISTS reviews(
-            source_id TEXT, edition TEXT, course TEXT, source_url TEXT, reason TEXT, collected_at TEXT,
-            PRIMARY KEY(source_id, edition, course, source_url, reason))""")
-        old = {c: json.loads(details) for c, details in db.execute(
-            "SELECT course,details FROM races WHERE source_id=? AND edition=?", (SOURCE, edition))}
-        added = {}
-        for course, row in rows.items():
-            if issues[course]:
-                for url, reason in issues[course]:
-                    db.execute("INSERT OR IGNORE INTO reviews VALUES(?,?,?,?,?,?)",
-                               (SOURCE, str(edition or "?"), course, url, reason, now))
-                    review.append(dict(edition=edition, course=course, source=url, reason=reason))
-                continue
-            previous = old.get(course)
-            if previous == row:
-                continue
-            db.execute("""INSERT INTO races VALUES(?,?,?,?,?,?) ON CONFLICT(source_id,edition,course)
-                        DO UPDATE SET details=excluded.details, source_url=excluded.source_url,
-                        collected_at=excluded.collected_at""",
-                       (SOURCE, edition, course, json.dumps(row, ensure_ascii=False), GUIDE, now))
-            if row["race"] <= now:
-                continue
-            if not old:
-                added[course] = row
-            else:
-                changes = {key: {"before": (previous or {}).get(key), "after": value}
-                           for key, value in row.items() if (previous or {}).get(key) != value}
-                candidates.append(dict(kind="changed", edition=edition, course=course, changes=changes, source=GUIDE))
-        if added:
-            candidates.append(dict(kind="new", edition=edition, before=None, after=added, source=GUIDE))
+        return store(db, SOURCE, now, edition, rows, issues)
+
+
+def store(db, source, now, edition, rows, issues):
+    """Apply a snapshot inside the caller's transaction."""
+    candidates, review = [], []
+    db.execute("""CREATE TABLE IF NOT EXISTS races(
+        source_id TEXT, edition INTEGER, course TEXT, details TEXT NOT NULL,
+        source_url TEXT NOT NULL, collected_at TEXT NOT NULL,
+        PRIMARY KEY(source_id, edition, course))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS reviews(
+        source_id TEXT, edition TEXT, course TEXT, source_url TEXT, reason TEXT, collected_at TEXT,
+        PRIMARY KEY(source_id, edition, course, source_url, reason))""")
+    old = {c: json.loads(details) for c, details in db.execute(
+        "SELECT course,details FROM races WHERE source_id=? AND edition=?", (source, edition))}
+    added = {}
+    for course, row in rows.items():
+        if issues[course]:
+            for url, reason in issues[course]:
+                db.execute("INSERT OR IGNORE INTO reviews VALUES(?,?,?,?,?,?)",
+                           (source, str(edition or "?"), course, url, reason, now))
+                review.append(dict(edition=edition, course=course, source=url, reason=reason))
+            continue
+        previous = old.get(course)
+        if previous == row:
+            continue
+        db.execute("""INSERT INTO races VALUES(?,?,?,?,?,?) ON CONFLICT(source_id,edition,course)
+                    DO UPDATE SET details=excluded.details, source_url=excluded.source_url,
+                    collected_at=excluded.collected_at""",
+                   (source, edition, course, json.dumps(row, ensure_ascii=False), GUIDE, now))
+        if row["race"] <= now:
+            continue
+        if not old:
+            added[course] = row
+        else:
+            changes = {key: {"before": (previous or {}).get(key), "after": value}
+                       for key, value in row.items() if (previous or {}).get(key) != value}
+            candidates.append(dict(kind="changed", edition=edition, course=course, changes=changes, source=GUIDE))
+    if added:
+        candidates.append(dict(kind="new", edition=edition, before=None, after=added, source=GUIDE))
     return dict(status="review" if review else "ok", candidates=candidates, review=review)
 
 
