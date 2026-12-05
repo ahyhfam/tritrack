@@ -1,0 +1,28 @@
+local.file_match "batch" {
+  path_targets = [{"__path__" = "/var/log/tritrack/app.log", "service" = "tritrack-batch"}]
+}
+
+loki.source.file "batch" {
+  targets    = local.file_match.batch.targets
+  forward_to = [loki.process.batch.receiver]
+}
+
+loki.process "batch" {
+  stage.json {
+    expressions = { timestamp = "timestamp", level = "level" }
+  }
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339Nano"
+  }
+  stage.labels {
+    values = { level = "" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
