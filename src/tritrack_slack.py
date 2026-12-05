@@ -66,7 +66,7 @@ def send(path, kind, test_mode, channel, transport=slack):
     approved = os.environ.get("TRITRACK_APPROVED_TEST_CHANNEL")
     token = os.environ.get("TRITRACK_SLACK_BOT_TOKEN")
     if (not test_mode or kind not in KINDS or not re.fullmatch(r"C[A-Z0-9]+", channel or "")
-            or approved != channel or not token):
+            or approved != channel or channel == os.environ.get("TRITRACK_APPROVED_PRODUCTION_CHANNEL") or not token):
         raise ValueError("테스트 모드·승인 채널 ID·봇 토큰 설정을 확인하세요.")
     path = path.resolve(strict=True)
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db:

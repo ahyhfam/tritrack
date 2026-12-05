@@ -269,3 +269,35 @@ python -m src.tritrack_slack --db ~/fixture-preview.sqlite --test-mode --channel
 같은 회차에서 마지막 확정 대회일과 새 대회일의 KST 달력 날짜가 다를 때만 이전 날짜와 새 날짜를 기록한다. 접수·종목·시간만 바뀌거나 대회일이 처음 확인되면 변경 알림은 생기지 않는다. 미확정·실패 시 마지막 확정일을 유지한다. 승인 채널용 기존 수동 테스트 명령의 `--event date-change`는 격리 fixture에서 합성한 날짜 변경 한 건을 사용한다.
 
 서울·양평은 같은 요강 본문의 명시적 회차와 대회일을 함께 확인한다. 지난 회차 공지는 제외하고, 서울의 추가 접수·변경은 현재 회차를 명시한 개별 공지 제목에서만 반영한다. 새 회차 공지가 요강보다 앞서거나 요강 회차가 불명확하면 확인 필요로 표시하고 저장된 확정값을 유지한다. 오프라인 fixture의 회차 표제는 이 판별을 재현하기 위한 예시다.
+
+### 수동 실수집 배치의 운영 Slack 발송 (261205TT006U)
+
+`src.tritrack`은 기본 미발송이다. 운영 경로는 실수집 전용 SQLite에 새로 생성된 최초 등록·확정 대회일 변경·집계 오류를 저장한다. 각 이벤트의 대기 행은 이벤트와 같은 트랜잭션에서 생성된다. 최초 등록·날짜 변경 문구와 오류 집계 기준은 기존 배치를 따른다.
+
+```mermaid
+flowchart LR
+    A[등록 목록 읽기 전용] --> B[새 실수집 전용 DB]
+    B --> C[수동 실수집]
+    C --> D[SQLite 수집 결과와 알림 대기]
+    D --> E[명시적 발송 및 채널 확인]
+    E --> F[Slack 1회 요청]
+    F --> G[이벤트별 결과 기록]
+```
+
+아래 명령은 향후 승인된 환경의 수동 실행 예시다. 최초 가져오기는 ID·이름·활성 여부·공식 URL 쌍만 복사한다. 기존 fixture·미리보기 DB 경로는 운영 발송 모드에서 거부한다. 등록 목록 가져오기와 상태 조회는 수집이나 발송을 실행하지 않는다.
+
+```sh
+python -m src.tritrack --live --production-db "$LIVE_DB" --import-targets "$REGISTRY_DB"
+python -m src.tritrack --live --production-db "$LIVE_DB"
+python -m src.tritrack --live --production-db "$LIVE_DB" --show
+```
+
+발송 승인 후 운영 채널 ID는 `TRITRACK_APPROVED_PRODUCTION_CHANNEL`, 다른 테스트 채널 ID는 `TRITRACK_APPROVED_TEST_CHANNEL`로 설정한다. 두 값과 봇 토큰이 필요하다. 다음 명령은 실수집 한 번을 마치고 이 전용 DB의 **이전 실행분을 포함한 모든 pending 이벤트**를 순서대로 처리한다. 실행자가 지정한 채널 ID가 승인값과 일치해야 한다.
+
+```sh
+python -m src.tritrack --live --production-db "$LIVE_DB" --send-slack "$DESTINATION_CHANNEL"
+```
+
+맥 Jenkins에서 해당 작업에 사용 가능한 **Secret text** 자격 증명을 준비하고, 승인된 수동 단계에만 Credentials Binding의 `withCredentials([string(credentialsId: '관리자가-지정한-ID', variable: 'TRITRACK_SLACK_BOT_TOKEN')])`을 적용한다. 바인딩 범위 안에서 위 명령을 Groovy 단일 인용 셸 스크립트로 실행한다. 토큰은 환경에서만 읽으며 셸 추적·환경 덤프는 사용하지 않는다.
+
+`--show` 결과의 deliveries에는 event_id, 발송 시도 채널·KST 시각·outcome이 있다. pending은 미시도, success는 Slack 확인, failed는 명시적 거절, unknown은 전달 여부 미확인이다. 요청 직전에 unknown을 먼저 커밋하며 프로세스가 중단되어도 재시작은 pending만 처리한다. failed와 unknown은 자동 재시도하지 않는다. unknown은 채널과 시각을 대조한다. 발송 결과는 별도 트랜잭션에 남으며 수집 자료와 배치 오류 알림에 영향을 주지 않는다.
