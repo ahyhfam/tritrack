@@ -7,6 +7,7 @@ from http.client import HTTPException
 import json
 from pathlib import Path
 import sqlite3
+from uuid import uuid4
 from urllib.error import HTTPError
 
 from .cherry_source import GUIDE, KST, LIST
@@ -49,10 +50,11 @@ def preview(db, title, **fields):
 
 
 def batch(db, live, collector=snapshot, now=None):
+    run_id = str(uuid4())
     at = (now or datetime.now(KST)).astimezone(KST).isoformat()
     with db:
         if db.execute("SELECT running FROM settings").fetchone()[0]:
-            preview(db, "[테스트] 배치 오류", 상태="이전 배치 중단")
+            preview(db, "[테스트] 배치 오류", 상태="이전 배치 중단", 실행ID=run_id, 발생시각=at, 단계="중단 감지", 원인="이전 실행 미완료")
         db.execute("UPDATE settings SET running=1")
     for target, name, active, guide, notice in db.execute("SELECT id,name,active,guide,notice FROM targets ORDER BY id").fetchall():
         adapter = PAIRS.get((guide, notice))
@@ -77,7 +79,8 @@ def batch(db, live, collector=snapshot, now=None):
                     db.execute("UPDATE editions SET details=? WHERE target=? AND edition=?", (encode(rows), target, edition))
                     if fresh and all(row["race"] > at for row in rows.values()):
                         preview(db, "[테스트] 대회 최초 등록", 대상=target, 대회=adapter, 회차=edition,
-                                종목=list(rows), 대회일=next(iter(rows.values()))["race"], 출처=guide)
+                                종목=list(rows), 접수일정=[f"{c} {r['start']} ~ {r['close']}" for c, r in rows.items()],
+                                대회일=next(iter(rows.values()))["race"], 출처=guide)
                 db.execute("UPDATE targets SET status=?,at=?,reason=?,observed=? WHERE id=?",
                            ("확인 필요" if reason else "성공", at, reason or ("" if rows else "0건"), encode(rows), target))
                 db.execute("DELETE FROM faults WHERE target=? AND stage=?", (target, stage))
@@ -87,12 +90,12 @@ def batch(db, live, collector=snapshot, now=None):
                 fresh = db.execute("INSERT OR IGNORE INTO faults VALUES(?,?,?)", (target, stage, kind)).rowcount
                 if fresh:
                     db.execute("INSERT INTO pending_errors VALUES(?)",
-                               (encode(dict(대상=target, 대회=adapter, 단계=stage, 유형=kind)),))
+                               (encode(dict(대상=target, 대회=adapter, 단계=stage, 유형=kind, 실행ID=run_id, 발생시각=at)),))
                 db.execute("UPDATE targets SET status='실패',at=?,reason=? WHERE id=?", (at, kind, target))
     with db:
         failed = [json.loads(row[0]) for row in db.execute("SELECT message FROM pending_errors")]
         if failed:
-            preview(db, "[테스트] 배치 오류", 실패=failed)
+            preview(db, "[테스트] 배치 오류", 실행ID=run_id, 발생시각=at, 실패=failed)
             db.execute("DELETE FROM pending_errors")
         db.execute("UPDATE settings SET running=0")
 

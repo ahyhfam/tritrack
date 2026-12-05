@@ -247,3 +247,14 @@ open http://127.0.0.1:8042/
 ```
 
 두 번째 명령은 다른 터미널에서 실행한다. 서버는 loopback에서 시작 시점의 저장 자료를 표시한다. 최근 수집 자료와 검증된 회차, 종목별 한국시간 일정, 공식 출처 및 Slack 미리보기를 확인할 수 있다. 이후 배치 결과를 보려면 Ctrl+C로 종료하고 같은 서버 명령을 다시 실행한다. 화면 조회는 수집이나 발송을 실행하지 않는다.
+
+#### 승인된 Slack 테스트 채널 수동 검증
+
+일반 수집과 브라우저 조회는 메시지를 전송하지 않는다. 채널 소유자가 테스트 채널 ID를 승인한 뒤, 해당 채널에 참여한 `chat:write` 봇의 토큰을 보안 환경 설정에서 `TRITRACK_SLACK_BOT_TOKEN`으로 주입하고 승인된 ID를 `TRITRACK_APPROVED_TEST_CHANNEL`에 설정한다. 채널 이름 대신 승인받은 C로 시작하는 ID를 두 명령에 직접 지정한다.
+
+```sh
+python -m src.tritrack_slack --db ~/fixture-preview.sqlite --test-mode --channel C_APPROVED_ID --event registration
+python -m src.tritrack_slack --db ~/fixture-preview.sqlite --test-mode --channel C_APPROVED_ID --event error
+```
+
+`C_APPROVED_ID`는 교체할 자리다. 두 명령은 각각 경주 fixture를 과거 기준일로 검증한 최초 등록과 메모리에서 발생시킨 수집 시간 초과를 사용한다. 이력과 분리된 test_deliveries에 시각·채널·메시지·결과가 남는다. 브라우저 서버를 재시작하면 결과를 볼 수 있다. 같은 fixture DB를 계속 사용한다. DB별·종류별 1회이며 결과가 있으면 수동 재호출도 기존 결과를 반환한다. success는 Slack이 확인한 성공, failed는 명시적 거절, unknown은 네트워크 단절·프로세스 중단 등으로 전달 여부를 확인할 수 없는 상태다. unknown은 승인 채널에서 직접 대조한다.

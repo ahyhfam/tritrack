@@ -70,6 +70,11 @@ def page(path):
             raise ValueError("전용 미리보기 DB를 지정하세요.")
         mode, = db.execute("SELECT mode FROM settings").fetchone()
         data = report(db)
+        deliveries = []
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_deliveries'").fetchone():
+            deliveries = db.execute("SELECT kind,channel,at,outcome FROM test_deliveries ORDER BY at").fetchall()
+        delivery_status = "".join("<p>" + " · ".join(map(display, row)) + "</p>" for row in deliveries)
+
     return ("""<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>대회 수집 미리보기</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:auto;padding:2rem;max-width:68rem;color:#182c39;
@@ -78,7 +83,7 @@ margin:1rem 0;overflow:auto}h3,h4{margin:.6rem 0}table{border-collapse:collapse;
 th,td{text-align:left;padding:.4rem;border-bottom:1px solid #d6e0e0}a{color:#00595a}</style>
 <main><h1>대회 수집 미리보기</h1>""" + f"<p>{display(mode)} · 시작 시점의 저장 자료 · 한국시간 (KST)</p>"
             + "<h2>대회별 일정</h2>" + "".join(map(race_card, data["targets"]))
-            + "<h2>Slack 미리보기</h2><p>실제 발송 미실시</p>"
+            + "<h2>Slack 미리보기</h2>" + (delivery_status or "<p>실제 발송 미실시</p>")
             + ("".join(map(message, data["previews"])) or "<p>저장된 메시지 없음</p>") + "</main></html>").encode()
 
 
