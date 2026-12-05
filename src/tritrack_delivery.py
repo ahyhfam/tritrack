@@ -13,9 +13,14 @@ def create_queue(db):
     db.execute("""CREATE TABLE deliveries(
         event_id INTEGER PRIMARY KEY, outcome TEXT NOT NULL DEFAULT 'pending',
         channel TEXT, attempted_at TEXT)""")
-    db.execute("""CREATE TRIGGER enqueue_delivery AFTER INSERT ON previews BEGIN
-        INSERT INTO deliveries(event_id) VALUES(NEW.rowid);
-        END""")
+
+
+def retire_legacy_queue(db):
+    # Older pending rows carry no evidence of authorization at event creation.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DROP TRIGGER IF EXISTS enqueue_delivery")
+        db.execute("UPDATE deliveries SET outcome='archived' WHERE outcome='pending' AND channel IS NULL")
 
 
 def credentials(channel):
@@ -33,7 +38,7 @@ def deliver(db, channel, token, transport):
     if db.execute("PRAGMA application_id").fetchone()[0] != PRODUCTION_ID:
         raise ValueError("실수집 전용 DB를 지정하세요.")
     pending = db.execute("""SELECT event_id,message FROM deliveries
-        JOIN previews ON previews.rowid=event_id WHERE outcome='pending' ORDER BY event_id""").fetchall()
+        JOIN previews ON previews.rowid=event_id WHERE outcome='pending' AND channel=? ORDER BY event_id""", (channel,)).fetchall()
     for event_id, message in pending:
         with db:
             claimed = db.execute("""UPDATE deliveries SET outcome='unknown',channel=?,attempted_at=?

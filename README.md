@@ -272,7 +272,7 @@ python -m src.tritrack_slack --db ~/fixture-preview.sqlite --test-mode --channel
 
 ### 수동 실수집 배치의 운영 Slack 발송 (261205TT006U)
 
-`src.tritrack`은 기본 미발송이다. 운영 경로는 실수집 전용 SQLite에 새로 생성된 최초 등록·확정 대회일 변경·집계 오류를 저장한다. 각 이벤트의 대기 행은 이벤트와 같은 트랜잭션에서 생성된다. 최초 등록·날짜 변경 문구와 오류 집계 기준은 기존 배치를 따른다.
+`src.tritrack`은 기본 미발송이다. 운영 경로는 실수집 전용 SQLite에 새로 생성된 최초 등록·확정 대회일 변경·집계 오류를 저장한다. 승인 채널을 명시한 배치에서만 이벤트와 같은 트랜잭션에 채널별 대기 행을 만든다. 기본 미발송 배치의 이벤트는 미리보기 이력에만 남는다. 최초 등록·날짜 변경 문구와 오류 집계 기준은 기존 배치를 따른다.
 
 ```mermaid
 flowchart LR
@@ -292,7 +292,7 @@ python -m src.tritrack --live --production-db "$LIVE_DB"
 python -m src.tritrack --live --production-db "$LIVE_DB" --show
 ```
 
-발송 승인 후 운영 채널 ID는 `TRITRACK_APPROVED_PRODUCTION_CHANNEL`, 다른 테스트 채널 ID는 `TRITRACK_APPROVED_TEST_CHANNEL`로 설정한다. 두 값과 봇 토큰이 필요하다. 다음 명령은 실수집 한 번을 마치고 이 전용 DB의 **이전 실행분을 포함한 모든 pending 이벤트**를 순서대로 처리한다. 실행자가 지정한 채널 ID가 승인값과 일치해야 한다.
+발송 승인 후 운영 채널 ID는 `TRITRACK_APPROVED_PRODUCTION_CHANNEL`, 다른 테스트 채널 ID는 `TRITRACK_APPROVED_TEST_CHANNEL`로 설정한다. 두 값과 봇 토큰이 필요하다. 다음 명령은 실수집 한 번을 마치고 이 전용 DB에서 **생성 당시 같은 채널 발송이 승인된 pending 이벤트**를 순서대로 처리한다. 실행자가 지정한 채널 ID가 승인값과 일치해야 한다.
 
 ```sh
 python -m src.tritrack --live --production-db "$LIVE_DB" --send-slack "$DESTINATION_CHANNEL"
@@ -300,4 +300,4 @@ python -m src.tritrack --live --production-db "$LIVE_DB" --send-slack "$DESTINAT
 
 맥 Jenkins에서 해당 작업에 사용 가능한 **Secret text** 자격 증명을 준비하고, 승인된 수동 단계에만 Credentials Binding의 `withCredentials([string(credentialsId: '관리자가-지정한-ID', variable: 'TRITRACK_SLACK_BOT_TOKEN')])`을 적용한다. 바인딩 범위 안에서 위 명령을 Groovy 단일 인용 셸 스크립트로 실행한다. 토큰은 환경에서만 읽으며 셸 추적·환경 덤프는 사용하지 않는다.
 
-`--show` 결과의 deliveries에는 event_id, 발송 시도 채널·KST 시각·outcome이 있다. pending은 미시도, success는 Slack 확인, failed는 명시적 거절, unknown은 전달 여부 미확인이다. 요청 직전에 unknown을 먼저 커밋하며 프로세스가 중단되어도 재시작은 pending만 처리한다. failed와 unknown은 자동 재시도하지 않는다. unknown은 채널과 시각을 대조한다. 발송 결과는 별도 트랜잭션에 남으며 수집 자료와 배치 오류 알림에 영향을 주지 않는다.
+`--show` 결과의 deliveries에는 event_id, 발송 시도 채널·KST 시각·outcome이 있다. 구버전의 승인 근거가 없는 pending은 archived로 보관한다. pending은 승인 후 미시도, success는 Slack 확인, failed는 명시적 거절, unknown은 전달 여부 미확인이다. 요청 직전에 unknown을 먼저 커밋하며 프로세스가 중단되어도 재시작은 pending만 처리한다. failed와 unknown은 자동 재시도하지 않는다. unknown은 채널과 시각을 대조한다. 발송 결과는 별도 트랜잭션에 남으며 수집 자료와 배치 오류 알림에 영향을 주지 않는다.

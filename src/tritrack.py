@@ -11,7 +11,7 @@ from uuid import uuid4
 from urllib.error import HTTPError
 
 from .cherry_source import GUIDE, KST, LIST
-from .tritrack_delivery import PRODUCTION_ID, create_queue, credentials, deliver
+from .tritrack_delivery import PRODUCTION_ID, create_queue, credentials, deliver, retire_legacy_queue
 from .tritrack_sources import Pending, SOURCES, snapshot
 
 APP_ID = 0x54543035
@@ -28,6 +28,8 @@ def setup(db, mode, imported):
     if db.execute("PRAGMA application_id").fetchone()[0] == app_id:
         if imported is not None or db.execute("SELECT mode FROM settings").fetchone()[0] != mode:
             raise ValueError("가져오기와 수집 모드는 각각 새 DB에서 시작하세요.")
+        if mode == "production":
+            retire_legacy_queue(db)
         return
     if db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
         raise ValueError("전용 미리보기 DB가 아닙니다.")
@@ -51,8 +53,11 @@ def setup(db, mode, imported):
         db.executemany("INSERT INTO targets(id,name,active,guide,notice) VALUES(?,?,?,?,?)", targets)
 
 
-def preview(db, title, **fields):
-    db.execute("INSERT INTO previews VALUES(?)", (encode(dict(title=title, **fields)),))
+def preview(db, title, channel=None, **fields):
+    event = db.execute("INSERT INTO previews VALUES(?)", (encode(dict(title=title, **fields)),))
+
+    if channel:
+        db.execute("INSERT INTO deliveries(event_id,channel) VALUES(?,?)", (event.lastrowid, channel))
 
 
 # 261205TT005U_FIX01: 모든 종목에서 확인된 대회일을 KST 달력 날짜 하나로 비교한다.
@@ -70,7 +75,7 @@ def race_day(rows):
 
 
 # 261205TT005U_FIX01: 기존 editions 행을 최초 저장 증거로 재사용해 이전 DB에서도 중복 알림을 막는다.
-def save_edition(db, target, name, edition, rows, reason, guide, at):
+def save_edition(db, target, name, edition, rows, reason, guide, at, channel=None):
     if edition is None or not rows:
         return
     previous = db.execute("SELECT details FROM editions WHERE target=? AND edition=?", (target, edition)).fetchone()
@@ -88,19 +93,20 @@ def save_edition(db, target, name, edition, rows, reason, guide, at):
     if not previous:
         schedules = [f"{course} {row.get('start') or row.get('start_text') or '확인 필요'} ~ "
                      f"{row.get('close') or '확인 필요'}" for course, row in rows.items()]
-        preview(db, "[테스트] 대회 최초 등록", **fields, 종목=list(rows), 접수일정=schedules,
+        preview(db, "[테스트] 대회 최초 등록", channel, **fields, 종목=list(rows), 접수일정=schedules,
                 대회일=day, 접수확인=reason or "확인")
     elif old_day and old_day != day:
-        preview(db, "[테스트] 대회일 변경", **fields, 변경=f"{old_day} → {day}")
+        preview(db, "[테스트] 대회일 변경", channel, **fields, 변경=f"{old_day} → {day}")
 
 
-def batch(db, live, collector=snapshot, now=None):
+def batch(db, live, collector=snapshot, now=None, channel=None):
     run_id = str(uuid4())
     at = (now or datetime.now(KST)).astimezone(KST).isoformat()
     with db:
-        if db.execute("SELECT running FROM settings").fetchone()[0]:
-            preview(db, "[테스트] 배치 오류", 상태="이전 배치 중단", 실행ID=run_id, 발생시각=at, 단계="중단 감지", 원인="이전 실행 미완료")
-        db.execute("UPDATE settings SET running=1")
+        previous_run = db.execute("SELECT running FROM settings").fetchone()[0]
+        if previous_run:
+            preview(db, "[테스트] 배치 오류", channel if previous_run == channel else None, 상태="이전 배치 중단", 실행ID=run_id, 발생시각=at, 단계="중단 감지", 원인="이전 실행 미완료")
+        db.execute("UPDATE settings SET running=?", (channel or 1,))
     for target, name, active, guide, notice in db.execute("SELECT id,name,active,guide,notice FROM targets ORDER BY id").fetchall():
         adapter = PAIRS.get((guide, notice))
         if not active or not adapter:
@@ -119,7 +125,7 @@ def batch(db, live, collector=snapshot, now=None):
             stage = "저장"
             with db:
                 # 261205TT005U_FIX01: 회차 저장과 알림을 같은 트랜잭션으로 처리한다.
-                save_edition(db, target, adapter, edition, rows, reason, guide, at)
+                save_edition(db, target, adapter, edition, rows, reason, guide, at, channel)
                 db.execute("UPDATE targets SET status=?,at=?,reason=?,observed=? WHERE id=?",
                            ("확인 필요" if reason else "성공", at, reason or ("" if rows else "0건"), encode(rows), target))
                 db.execute("DELETE FROM faults WHERE target=? AND stage=?", (target, stage))
@@ -129,12 +135,17 @@ def batch(db, live, collector=snapshot, now=None):
                 fresh = db.execute("INSERT OR IGNORE INTO faults VALUES(?,?,?)", (target, stage, kind)).rowcount
                 if fresh:
                     db.execute("INSERT INTO pending_errors VALUES(?)",
-                               (encode(dict(대상=target, 대회=adapter, 단계=stage, 유형=kind, 실행ID=run_id, 발생시각=at)),))
+                               (encode(dict(approved_channel=channel, 대상=target, 대회=adapter, 단계=stage, 유형=kind, 실행ID=run_id, 발생시각=at)),))
                 db.execute("UPDATE targets SET status='실패',at=?,reason=? WHERE id=?", (at, kind, target))
     with db:
         failed = [json.loads(row[0]) for row in db.execute("SELECT message FROM pending_errors")]
         if failed:
-            preview(db, "[테스트] 배치 오류", 실행ID=run_id, 발생시각=at, 실패=failed)
+            groups = {}
+            for fault in failed:
+                origin = fault.pop("approved_channel", None)
+                groups.setdefault(origin, []).append(fault)
+            for origin, faults in groups.items():
+                preview(db, "[테스트] 배치 오류", origin, 실행ID=run_id, 발생시각=at, 실패=faults)
             db.execute("DELETE FROM pending_errors")
         db.execute("UPDATE settings SET running=0")
 
@@ -192,7 +203,7 @@ def main(argv=None, collector=snapshot, transport=None):
             except ValueError as exc:
                 parser.error(str(exc))
             if not args.show and imported is None:
-                batch(db, args.live, collector)
+                batch(db, args.live, collector, channel=args.send_slack)
                 if args.send_slack is not None:
                     from .tritrack_slack import slack
                     deliver(db, args.send_slack, token, transport or slack)
