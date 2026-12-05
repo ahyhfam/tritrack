@@ -1,0 +1,67 @@
+name: Approved squash merge
+on:
+  workflow_run:
+    workflows: [PR tests]
+    types: [completed]
+  pull_request_target:
+    branches: [main]
+    types: [labeled, ready_for_review, reopened]
+permissions: {}
+jobs:
+  merge:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      issues: read
+      pull-requests: read
+      contents: write
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner, repo} = context.repo
+            const scope = {owner, repo}
+            const event = context.payload
+            const number = event.pull_request?.number ?? event.workflow_run?.pull_requests?.[0]?.number
+            if (!number) return
+            const issue = {...scope, issue_number: number}
+            const prArgs = {...scope, pull_number: number}
+            const readPR = async () => (await github.rest.pulls.get(prArgs)).data
+            const eligible = p => p.state === 'open' && !p.draft && p.base.ref === 'main' &&
+              p.head.repo?.full_name === p.base.repo.full_name &&
+              p.labels.some(l => l.name === 'auto-merge')
+            const pr = await readPR()
+            if (!eligible(pr)) return
+            const sha = pr.head.sha
+            const {data: branch} = await github.rest.repos.getBranch({...scope, branch: 'main'})
+            if (!branch.protected) return
+            const events = await github.paginate(github.rest.issues.listEvents, {...issue, per_page: 100})
+            const label = events.filter(e => ['labeled', 'unlabeled'].includes(e.event) &&
+              e.label?.name === 'auto-merge').at(-1)
+            if (label?.event !== 'labeled' || !label.actor) return
+            const {data: actor} = await github.rest.repos.getCollaboratorPermissionLevel({
+              ...scope, username: label.actor.login
+            })
+            if (actor.permission !== 'admin') return
+            const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+              ...scope, workflow_id: 'pr-test.yml', event: 'pull_request', head_sha: sha, per_page: 100
+            })
+            const run = runs.filter(r => r.head_repository?.id === pr.base.repo.id &&
+              r.pull_requests.some(p => p.number === number && p.head.sha === sha))
+              .sort((a, b) => b.id - a.id)[0]
+            if (!run || run.status !== 'completed' || run.conclusion !== 'success') return
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+              ...scope, run_id: run.id, attempt_number: run.run_attempt, per_page: 100
+            })
+            const tests = jobs.filter(j => j.name === 'pytest')
+            if (tests.length !== 1 || tests[0].conclusion !== 'success') return
+            const current = await readPR()
+            if (!eligible(current) || current.head.sha !== sha || current.mergeable_state !== 'clean') return
+            const {data} = await github.rest.pulls.merge({...prArgs, sha, merge_method: 'squash'})
+            if (!data.merged) core.setFailed(data.message)
