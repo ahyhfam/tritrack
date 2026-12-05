@@ -1,6 +1,21 @@
 const $ = id => document.getElementById(id);
 const labels = {ok:"정상",empty:"0건",review:"확인 필요",failed:"실패"};
 const fields = {name:"대회명",race:"출발 일시",place:"출발 장소",start:"접수 시작",close:"접수 마감",fee:"참가비"};
+// 261205TT004C_FIX02: 화면 날짜·시간을 한국시간 형식으로 통일한다.
+const seoulTime = new Intl.DateTimeFormat("sv-SE", {
+  timeZone:"Asia/Seoul", year:"numeric", month:"2-digit", day:"2-digit",
+  hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"
+});
+function displayTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const parts = Object.fromEntries(seoulTime.formatToParts(date).map(p => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+function candidateValue(key, value) {
+  return ["race","start","close"].includes(key) ? displayTime(value) : (value ?? "—");
+}
 const modeName = mode => mode === "live" ? "실사이트" : "fixture";
 let targets = [], current = null, busy = false;
 const checked = new Set();
@@ -34,7 +49,7 @@ function render() {
     const h=t.history[0];
     last.textContent=!t.supported?"수집 미지원":h?labels[h.status]:"검증 전";
     if (!t.supported) last.append(el("small","연결된 수집기 없음"));
-    if (h) last.append(el("small",h.at+" · "+modeName(h.mode)));
+    if (h) last.append(el("small",displayTime(h.at)+" · "+modeName(h.mode)));
     row.append(first,title,el("td",t.active?"활성":"비활성"),last); $("rows").append(row);
   }
   controls(); details(targets.find(t=>t.id===current));
@@ -52,21 +67,21 @@ function details(t) {
   if(!t.schedules.length) box.append(el("p","저장된 일정이 없습니다."));
   for(const s of t.schedules) {
     const item=el("article"); item.append(el("strong","제"+s.edition+"회 · "+s.course+" · "+modeName(s.mode)),
-      el("p",s.race+" · "+s.place),el("p","접수 "+s.start+" ~ "+s.close+" · "+s.fee.toLocaleString("ko-KR")+"원"),link("원문",s.source)); box.append(item);
+      el("p",displayTime(s.race)+" · "+s.place),el("p","접수 "+displayTime(s.start)+" ~ "+displayTime(s.close)+" · "+s.fee.toLocaleString("ko-KR")+"원"),link("원문",s.source)); box.append(item);
   }
   box.append(el("h3","검증 이력 및 알림 후보"));
   if(!t.history.length) box.append(el("p","검증 이력이 없습니다."));
   for(const h of t.history) {
-    const item=el("article"); item.append(el("strong",labels[h.status]+" · "+modeName(h.mode)),el("small",h.at));
+    const item=el("article"); item.append(el("strong",labels[h.status]+" · "+modeName(h.mode)),el("small",displayTime(h.at)));
     if(h.error) item.append(el("p",h.error));
     if(h.status==="empty") item.append(el("p","원문에 등록된 대회가 없습니다."));
     for(const r of h.review||[]) item.append(el("p",r.course+" · "+r.reason),link("확인 원문",r.source));
     for(const c of h.candidates) {
       item.append(el("h4",(c.kind==="new"?"신규 회차":"일정 변경")+" · 제"+c.edition+"회"));
       if(c.kind==="new") for(const [course,v] of Object.entries(c.after))
-        item.append(el("p",course+" · 등록 전 → "+Object.entries(v).map(([k,x])=>(fields[k]||k)+" "+x).join(" · ")));
+        item.append(el("p",course+" · 등록 전 → "+Object.entries(v).map(([k,x])=>(fields[k]||k)+" "+candidateValue(k,x)).join(" · ")));
       else for(const [k,v] of Object.entries(c.changes))
-        item.append(el("p",c.course+" · "+(fields[k]||k)+" "+(v.before??"등록 전")+" → "+v.after));
+        item.append(el("p",c.course+" · "+(fields[k]||k)+" "+candidateValue(k,v.before)+" → "+candidateValue(k,v.after)));
       item.append(link("후보 원문",c.source));
     }
     if(!h.candidates.length) item.append(el("small","알림 후보 0건")); box.append(item);
