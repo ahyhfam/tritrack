@@ -1,13 +1,35 @@
 services:
+  # 261205TT002C_FIX01: 복구 완료 표식을 확인한 뒤 데이터 서비스를 시작한다.
+  storage-check:
+    image: python:3.12-alpine
+    network_mode: none
+    read_only: true
+    command: [python, /storage.py, check]
+    volumes:
+      - ./storage.py:/storage.py:ro
+      - grafana-data:/data/grafana:ro
+      - loki-data:/data/loki:ro
+      - prometheus-data:/data/prometheus:ro
   pushgateway:
     image: prom/pushgateway:v1.11.1
     ports: ["127.0.0.1:9091:9091"]
   prometheus:
+    # 261205TT002C_FIX01: 이관을 검증한 고정 볼륨에 서비스 이력을 유지한다.
+    depends_on:
+      storage-check:
+        condition: service_completed_successfully
     image: prom/prometheus:v3.4.1
     volumes:
+      - prometheus-data:/prometheus
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
   loki:
+    # 261205TT002C_FIX01: 이관을 검증한 고정 볼륨에 서비스 이력을 유지한다.
+    depends_on:
+      storage-check:
+        condition: service_completed_successfully
     image: grafana/loki:3.5.1
+    volumes:
+      - loki-data:/loki
   alloy:
     image: grafana/alloy:v1.9.1
     command: [run, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
@@ -16,9 +38,24 @@ services:
       - ../../logs:/var/log/tritrack:ro
       - alloy-data:/var/lib/alloy
   grafana:
+    # 261205TT002C_FIX01: 이관을 검증한 고정 볼륨에 서비스 이력을 유지한다.
+    depends_on:
+      storage-check:
+        condition: service_completed_successfully
     image: grafana/grafana:12.0.1
     ports: ["127.0.0.1:3000:3000"]
     volumes:
+      - grafana-data:/var/lib/grafana
       - ./datasources.yml:/etc/grafana/provisioning/datasources/tritrack.yml:ro
 volumes:
   alloy-data:
+  # 261205TT002C_FIX01: 릴리스 경로와 무관하게 이관한 외부 볼륨을 재사용한다.
+  grafana-data:
+    external: true
+    name: tritrack-grafana-data
+  loki-data:
+    external: true
+    name: tritrack-loki-data
+  prometheus-data:
+    external: true
+    name: tritrack-prometheus-data

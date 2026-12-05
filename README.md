@@ -7,6 +7,8 @@ Apple Silicon 맥북에서 샘플 배치를 한 번 실행하고, 같은 실행 
 
 관리자가 `auto-merge` 라벨을 붙인 같은 저장소의 일반 PR은 최신 `pytest` 성공과 보호 규칙을 확인한 뒤 squash 병합 대상이 된다. 배포를 활성화하면 전용 맥북 에이전트가 main을 다시 테스트하고 모니터링 스택과 샘플 배치를 실행한다.
 
+Grafana 설정, Loki 로그, Prometheus 시계열은 이름이 고정된 외부 Docker 볼륨에 저장한다. 최초 전환 때는 중지된 기존 서비스의 검증된 백업을 빈 볼륨으로 한 번 복원한다. Alloy 위치와 호스트 원본 로그는 기존 위치를 사용한다. 배포 성공 기록에는 서비스 준비, 이번 샘플의 로그 수집과 메트릭 조회까지 필요하다.
+
 ## 구조
 
 ```mermaid
@@ -27,25 +29,24 @@ flowchart TD
     MAIN -.-> F["Jenkins 정지 시 수동 auto_sync.sh"]
     A --> D["호스트 공용 잠금 · SHA 확인"]
     F --> D
-    D --> V["릴리스별 venv · pytest"] -->|성공| C["monitoring Compose"] --> B["샘플 1회 · 성공 SHA 기록"]
+    D --> V["릴리스별 venv · pytest"] -->|성공| C["이관 표식 확인 · monitoring Compose"]
+    C --> R["Grafana DB · Loki · Prometheus · Pushgateway 준비 확인"]
+    R -->|성공| B["샘플 1회"] --> Q["같은 run_id 로그 · 같은 성공 시각과 처리 결과"]
+    Q -->|성공| OK["done-SHA"]
+    R -->|시간 초과| F1["pending에 단계와 서비스 보존"]
+    B -->|실패| F1
+    Q -->|실패| F1
 ```
 
 배치 진입점은 `src/main.py`, 로그와 메트릭 구현은 `src/common/`, 스택 설정은 `infra/monitoring/`에 있다. Pushgateway 주소는 호스트에서 기본값 `http://localhost:9091`을 사용한다. 같은 Compose 네트워크에서 배치를 실행할 때는 `PUSHGATEWAY_URL=http://pushgateway:9091`로 지정한다.
 
 ## 맥북 실행 및 확인
 
-Docker Desktop을 시작하고 저장소 루트에서 Python 3.12로 실행한다.
+1회 이관과 수동 첫 배포 후, 해당 릴리스 디렉터리에서 아래 명령으로 상태를 확인한다. 샘플은 배포 경로가 한 번 실행한다.
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-pytest -q
-docker compose -f infra/monitoring/docker-compose.yml config -q
-docker compose -f infra/monitoring/docker-compose.yml up -d
-curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://localhost:9091/-/ready
-python -m src.main
-tail -n 2 logs/app.log
+docker compose -p monitoring -f infra/monitoring/docker-compose.yml ps
+tail -n 2 "$HOME/.tritrack-deploy/logs/app.log"
 open http://localhost:3000
 ```
 
@@ -79,7 +80,7 @@ docker compose -f infra/monitoring/docker-compose.yml down
 
 ### 수동 첫 배포와 확인
 
-승인 후 에이전트 계정에서 아래 모드를 지정하고 작업을 활성화한 뒤 **Build Now**를 한 번 실행한다. 첫 실행도 Compose 전에 해당 main SHA의 pytest를 수행한다.
+아래 1회 이관을 완료한 뒤 승인된 에이전트 계정에서 모드를 지정하고 작업을 활성화한 뒤 **Build Now**를 한 번 실행한다. 첫 실행도 Compose 전에 해당 main SHA의 pytest를 수행한다.
 
 ```bash
 install -d -m 700 "$HOME/.tritrack-deploy"
@@ -91,6 +92,69 @@ echo jenkins > "$HOME/.tritrack-deploy/mode"
 ### 실패 대응과 대체 경로
 
 - pytest 실패는 Compose 호출 전에 종료된다. Compose 또는 준비 확인 실패는 일부 서비스가 적용된 상태일 수 있다. Jenkins 콘솔, Compose ps/logs, `~/.tritrack-deploy/pending`의 단계와 SHA를 함께 확인한다.
-- 샘플 실패 또는 중단 시 로그에서 해당 실행 결과를 확인한다. 미해결 pending은 다음 배포를 차단한다. 샘플 성공이 확인되면 pending을 같은 디렉터리의 `done-<전체 SHA>`로 옮긴다. 다시 실행하기로 결정했다면 pending을 별도 보관하고 수동 빌드한다. 프로세스 강제 종료로 lock 디렉터리가 남으면 두 경로 모두 종료된 것을 확인한 뒤 빈 lock을 제거한다. 실행 중인 릴리스 디렉터리는 Compose 마운트에 사용된다.
+- 샘플 또는 조회 실패는 `pending`과 `sample-<SHA>.jsonl`에 남는다. 자동 실행을 중지하고 실행 중인 프로세스가 없는지 확인한다. `ready` 실패는 샘플 실행 전이다. `sample` 또는 `verify` 실패는 이미 실행됐을 수 있으므로 자동 재시도하지 않는다. 보관한 stdout에서 종료 로그의 run_id, 성공 시각, 처리량, 소요 시간을 확인한다. 샘플이 성공 종료하고 조회 단계(`verify`)에서 중단된 경우에만 아래 명령으로 조회를 다시 검증한다.
+
+  ```bash
+  state="$HOME/.tritrack-deploy"
+  sha=$(awk '{print $1}' "$state/pending")
+  (
+    set -e
+    mkdir "$state/lock"
+    trap 'rmdir "$state/lock"' EXIT
+    test "$(awk '{print $1, $2}' "$state/pending")" = "$sha verify"
+    for service in loki prometheus; do
+      docker run --rm -i --network monitoring_default \
+        -v "$state/releases/$sha/infra/monitoring/probe.py:/probe.py:ro" \
+        python:3.12-alpine python /probe.py verify "$service" < "$state/sample-$sha.jsonl"
+    done
+    mv "$state/pending" "$state/done-$sha"
+  )
+  ```
+
+  샘플 증거가 없거나 조회가 실패하면 pending을 보존한다. 원인과 중복 실행 가능성을 검토한 뒤 승인된 재배포에 한해 pending을 별도 보관한다. 강제 종료로 남은 lock은 두 경로와 이관 프로세스가 종료됐음을 확인한 후 제거한다.
 - 대체 경로는 기본 비활성이다. Jenkins 작업을 비활성화하고 진행 중인 빌드 종료 후 컨트롤러를 `docker compose -f infra/cicd/docker-compose.jenkins.yml stop`으로 정지한다. 같은 맥북 계정에서 `echo fallback > "$HOME/.tritrack-deploy/mode"` 후 신뢰한 main 체크아웃의 `./scripts/auto_sync.sh`를 수동 실행한다. 스크립트는 컨트롤러의 exited 상태를 확인하고 origin/main을 fetch한다. 비공개 저장소는 호스트의 읽기 전용 Git 자격 증명을 사용한다. 실행 중인 두 경로는 같은 호스트 잠금을 경합한다.
 - 복귀 시 대체 실행이 종료된 뒤 모드를 jenkins로 바꾸고 컨트롤러와 작업을 재개한다. 두 경로가 성공 SHA 기록을 공유한다.
+
+## 기존 모니터링 데이터 1회 이관
+
+| 서비스 | 중지된 원본 | 새 외부 볼륨 | 복원 소유자 UID:GID |
+| --- | --- | --- | --- |
+| Grafana | 컨테이너의 `/var/lib/grafana` 전체 | `tritrack-grafana-data` | 472:0 |
+| Loki | 컨테이너의 `/loki` 전체 | `tritrack-loki-data` | 10001:10001 |
+| Prometheus | `/prometheus`에 연결된 기존 익명 볼륨 | `tritrack-prometheus-data` | 65534:65534 |
+
+### 점검과 백업
+
+1. `./scripts/migrate_monitoring.sh`는 계획만 출력한다. 실제 전환 전 복구 담당자와 다운타임을 정하고 백업과 신규 볼륨을 위한 공간을 확보한다. Jenkins 작업과 대체 실행을 중지한다. 기존 프로젝트 이름은 `monitoring`이다. 기존 Compose 파일로 컨테이너 ID, 각 Mount의 Source/Name과 Destination, Grafana 설정 한 건, Loki 로그 한 줄, 특정 시각의 Prometheus 값과 쿼리를 기록한다. Alloy 위치 볼륨 `monitoring_alloy-data`와 호스트 로그 디렉터리도 식별·백업한다.
+2. **기존 릴리스**에서 `docker compose -p monitoring -f infra/monitoring/docker-compose.yml stop`을 실행한다. 컨테이너와 익명 볼륨을 그대로 보관한다. 각 서비스가 정상 종료됐는지 확인하고, 보관한 컨테이너 ID에서 아래처럼 전체 트리를 복사한다. Grafana SQLite의 WAL/SHM, Loki WAL과 인덱스, Prometheus WAL과 TSDB 블록도 대상이다. 아래 변수는 실제 확인한 컨테이너 ID이고, 현재 디렉터리는 백업을 보관할 상위 디렉터리다. 출력된 신규 디렉터리 경로를 이후 단계의 BACKUP_DIR로 사용한다.
+
+   ```bash
+   # 261205TT002C_FIX02: 백업 복사가 모두 성공한 경우에만 매니페스트를 만든다.
+   (
+     set -eu
+     umask 077
+     backup_dir=$(mktemp -d "$PWD/tritrack-backup.XXXXXXXX")
+     cd "$backup_dir"
+     pwd -P
+     docker cp -a "$GRAFANA_ID:/var/lib/grafana/." - > grafana.tar.part
+     mv grafana.tar.part grafana.tar
+     docker cp -a "$LOKI_ID:/loki/." - > loki.tar.part
+     mv loki.tar.part loki.tar
+     docker cp -a "$PROMETHEUS_ID:/prometheus/." - > prometheus.tar.part
+     mv prometheus.tar.part prometheus.tar
+     shasum -a 256 grafana.tar loki.tar prometheus.tar > SHA256SUMS.part
+     shasum -a 256 -c SHA256SUMS.part
+     mv SHA256SUMS.part SHA256SUMS
+     shasum -a 256 SHA256SUMS
+   )
+   ```
+
+3. `tar -tvf`로 루트 기준 상대 경로, 소유권과 실제 데이터 파일을 확인한다. 일반 파일과 디렉터리만 허용한다. Grafana DB와 플러그인, Loki chunks/WAL, Prometheus WAL/블록이 **원본의 데이터**인지 검증한다. 격리 복원 후 위에 기록한 설정·로그·시계열 조회가 일치해야 운영 복구에 사용한다. 백업을 읽기 전용으로 보관하고 검증한 목록의 SHA-256을 별도로 기록한다. 백업에는 서비스 자격 증명이 포함될 수 있다.
+
+### 오프라인 복원과 재시작
+
+운영 승인 후 같은 Docker context와 에이전트 계정에서 `./scripts/migrate_monitoring.sh --apply "$BACKUP_DIR" "$VERIFIED_MANIFEST_SHA256"`를 한 번 실행한다. 스크립트는 배포 잠금을 획득하고 기존 스택 정지와 이관 저널을 확인한다. 세 볼륨 모두 비어 있어야 한다. 아카이브 해시·경로·구조를 검사하고 서비스 소유권으로 복원한 후 Grafana DB 무결성을 검사한다. 세 볼륨의 `.tritrack-fix01`과 호스트의 `migration.done`에 같은 목록 해시가 남는다. Grafana의 첫 실행은 이 복원 이후다.
+
+이후 Jenkins 또는 승인된 대체 경로로 배포한다. 배포는 Compose 적용 전 호스트 기록과 세 볼륨 표식을 대조한다. Compose를 직접 실행할 때도 데이터 서비스가 시작되려면 복원 표식 검사가 통과해야 한다. 준비 확인은 내부 네트워크에서 서비스별 90초까지 재시도한다. Compose 시작 제한은 120초다. 샘플 후 Loki와 Prometheus 조회도 각각 90초까지 재시도한다. 보관한 대조 항목과 Alloy의 수집 위치, 호스트 원본 로그를 첫 배포에서 함께 확인한다.
+
+중단되면 `migration.pending`, 볼륨 내용, 백업 원본과 체크섬을 보존한다. 이 상태에서 재실행하면 복사를 거부한다. 표식을 수동 생성하거나 부분 복원 볼륨 위에 다시 풀지 않는다. 원복하려면 운영자를 통해 기존 이미지·설정과 **기존 데이터**를 연결한다. 기존 컨테이너가 보존되어 있으면 해당 컨테이너를 재시작하고, 이미 교체됐다면 검증한 백업을 별도의 빈 저장소에 복원해 기록한 데이터를 확인한다. 새 시도는 부분 볼륨을 별도 보관하고 빈 대상을 준비한 뒤, 이전 저널을 함께 보관하는 별도 복구 결정이 필요하다. 이관 스크립트에는 삭제나 강제 재실행 옵션이 없다.
