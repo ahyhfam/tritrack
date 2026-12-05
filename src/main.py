@@ -21,9 +21,12 @@ def main(batch=sample_batch, logger=None):
         logger.error("Batch failed", extra={"fields": {"run_id": run_id, "error": str(exc)}})
     duration = time.monotonic() - start
     fields = dict(run_id=run_id, successes=successes, failures=failures, duration_seconds=duration)
+    # 261205TT002C_FIX01: 종료 로그와 Prometheus에서 같은 성공 시각을 대조한다.
+    success_time = time.time() if failures == 0 else None
+    fields["last_success_timestamp_seconds"] = success_time
     logger.info("Batch finished", extra={"fields": fields})
     try:
-        publish(duration, successes, failures, time.time() if failures == 0 else None)
+        publish(duration, successes, failures, success_time)
     except Exception as exc:
         logger.warning("Pushgateway delivery failed", extra={"fields": {"run_id": run_id, "error": str(exc)}})
     return int(failures != 0)
