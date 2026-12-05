@@ -102,3 +102,48 @@ def test_structure_errors_preserve_previous_snapshot(tmp_path):
     listing = f'<h1>공지사항</h1><a href="{DETAIL}">제33회 경주벚꽃마라톤대회 재접수 안내</a>'
     assert collect_fixture(db, BASE, listing, "<p>게시글이 없습니다</p>")["status"] == "failed"
     assert snapshot(db) == before
+
+
+def notice_result(db, guide, body):
+    title = "제34회 경주벚꽃마라톤대회 재접수 안내"
+    listing = f'<h1>공지사항</h1><a href="{DETAIL}">{title}</a>'
+    return collect_fixture(db, guide, listing, f"<h3>{title}</h3>{body}")
+
+
+@pytest.mark.parametrize("price", ["40,000원", "추후 확정"])
+def test_fee_checked_even_with_matching_start(tmp_path, price):
+    db = tmp_path / "test.sqlite"
+    collect_fixture(db, FUTURE)
+    before = snapshot(db)
+    body = f"<p>5K 접수 일정 2026년 12월 31일 10시</p><p>5K 참가비 {price}</p>"
+    result = notice_result(db, FUTURE.replace("30,000", "35,000"), body)
+    assert result["status"] == "review"
+    assert [entry["course"] for entry in result["review"]] == ["5K"]
+    assert result["candidates"] == [] and snapshot(db) == before
+    assert json.loads(next(r[3] for r in before if r[2] == "5K"))["fee"] == 30000
+
+
+def test_course_deadline_preserves_independent_change(tmp_path):
+    db = tmp_path / "test.sqlite"
+    collect_fixture(db, FUTURE)
+    before = dict((r[2], r) for r in snapshot(db))
+    guide = FUTURE.replace("30일(화) 10시", "30일(화) 11시")
+    result = notice_result(db, guide, "5K 접수 마감 2027년 2월 12일 17시")
+    assert [entry["course"] for entry in result["review"]] == ["5K"]
+    [change] = result["candidates"]
+    assert change["course"] == "10K" and change["changes"] == {
+        "start": {"before": "2026-12-30T10:00:00+09:00", "after": "2026-12-30T11:00:00+09:00"}}
+    after = dict((r[2], r) for r in snapshot(db))
+    assert after["5K"] == before["5K"] and after["하프"] == before["하프"]
+    assert json.loads(after["10K"][3])["start"] == change["changes"]["start"]["after"]
+
+
+def test_common_and_unspecified_deadlines(tmp_path):
+    db = tmp_path / "test.sqlite"
+    collect_fixture(db, FUTURE)
+    before = snapshot(db)
+    deadline = "접수 마감 2027년 2월 12일 17시"
+    result = notice_result(db, FUTURE, "공통 " + deadline)
+    assert {r["course"] for r in result["review"]} == {"하프", "10K", "5K"}
+    assert notice_result(db, FUTURE, deadline)["status"] == "failed"
+    assert snapshot(db) == before

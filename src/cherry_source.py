@@ -158,25 +158,46 @@ def collect(load):
         if not headline or headline[0] not in text:
             raise ValueError("공지 상세 제목 또는 회차 불일치")
         body = text.split(headline[0], 1)[1].split("연관링크")[0]
-        entries = list(re.finditer(COURSE + r"\s*접수\s*(?:시작|일정)", body, re.I))
-        matched = False
-        for i, match in enumerate(entries):
-            course = course_name(match[1])
-            segment = body[match.end():entries[i+1].start() if i+1 < len(entries) else None]
-            value = timestamp(segment)
-            compare(issues, rows, course, "start", value, url)
-            matched = True
-        for closing in re.finditer(r"(?:공통\s*)?(?:접수\s*)?마감\s*[:：]?\s*(" + DATE + ")", body):
-            for course in COURSES:
-                compare(issues, rows, course, "close", timestamp(closing[1]), url)
-            matched = True
-        for fees in re.finditer(r"((?:(?:하프|10km?|5km?)(?:\s*,\s*)?)+)\s*(?:참가비)?\s*[-:]\s*([\d,]+)원", body, re.I):
-            for raw in re.findall(COURSE, fees[1], re.I):
-                compare(issues, rows, course_name(raw), "fee", int(fees[2].replace(",", "")), url)
-            matched = True
-        if not matched:
-            raise ValueError("공지 상세 일정 구조 변경")
+        check_notice(body, rows, issues, url)
     return edition, rows, issues
+
+
+# 261205TT003C_FIX01: 항목 경계를 먼저 나누어 한 값의 인식이 다른 항목의 누락을 가리지 않게 한다.
+COURSE_TOKEN = r"(?:하프|10km?|5km?)"
+NOTICE_FIELD = re.compile(
+    rf"(?:(?P<courses>(?<![0-9a-z]){COURSE_TOKEN}(?:\s*[,·/]\s*{COURSE_TOKEN})*)"
+    r"(?:\s*전용)?|(?P<common>(?:전\s*종목\s*)?공통|전\s*종목))?\s*[:：]?\s*"
+    r"(?:(?P<start>접수\s*(?:시작|일정))|(?P<close>(?:접수\s*)?마감)|(?P<fee>참가비)"
+    r"|(?P<price_only>[-:：](?=\s*[\d,]+\s*원)))", re.I
+)
+PRICE = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)\s*원")
+
+
+def check_notice(body, rows, issues, url):
+    fields = list(NOTICE_FIELD.finditer(body))
+    if not fields:
+        raise ValueError("공지 상세 일정 구조 변경")
+    for i, field_match in enumerate(fields):
+        # 261205TT003C_FIX01: 명시한 종목 또는 공통 범위만 비교하고 범위 불명은 저장 전에 차단한다.
+        if field_match["courses"]:
+            courses = [course_name(raw) for raw in re.findall(COURSE_TOKEN, field_match["courses"], re.I)]
+        elif field_match["common"]:
+            courses = COURSES
+        else:
+            raise ValueError("공지 항목의 적용 종목 불명: " + field_match[0].strip())
+
+        # 261205TT003C_FIX01: 구분 기호 없는 참가비도 읽고 값이 불명확하면 해당 종목만 보류한다.
+        end = fields[i+1].start() if i+1 < len(fields) else len(body)
+        segment = body[field_match.end():end].lstrip(" ：:-")
+        if field_match["fee"] or field_match["price_only"]:
+            price = PRICE.match(segment)
+            value = int(price[0].removesuffix("원").strip().replace(",", "")) if price else None
+            key = "fee"
+        else:
+            value = timestamp(segment) if re.match(DATE, segment) else None
+            key = "close" if field_match["close"] else "start"
+        for course in courses:
+            compare(issues, rows, course, key, value, url)
 
 
 def compare(issues, rows, course, field_name, value, url):
