@@ -1,0 +1,75 @@
+"""Run the private race manager on loopback."""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+
+from .cherry import FIXTURE
+from .race_manager import Busy, Manager
+
+ASSETS = Path(__file__).with_name("race_ui")
+
+
+def handler(manager):
+    class Handler(BaseHTTPRequestHandler):
+        def send(self, status, content, mime="application/json"):
+            body = content if isinstance(content, bytes) else json.dumps(content, ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def local(self):
+            return self.headers.get("Host") in (f"127.0.0.1:{self.server.server_port}",
+                                                 f"localhost:{self.server.server_port}")
+
+        def do_GET(self):
+            if not self.local():
+                return self.send(403, {})
+            if self.path == "/api/targets":
+                return self.send(200, manager.view())
+            asset = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+                     "/style.css": ("style.css", "text/css")}.get(self.path)
+            if asset:
+                return self.send(200, (ASSETS / asset[0]).read_bytes(), asset[1])
+            self.send(404, {})
+
+        def do_POST(self):
+            if (not self.local() or self.headers.get("Content-Type") != "application/json" or
+                    self.headers.get("Origin") not in (None, "http://" + self.headers["Host"])):
+                return self.send(403, {})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 65536:
+                    raise ValueError("요청 크기를 확인하세요.")
+                data = json.loads(self.rfile.read(size))
+                if self.path == "/api/targets":
+                    result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"))
+                elif self.path == "/api/refresh":
+                    result = manager.refresh(data["ids"], data["token"], data.get("live", False))
+                else:
+                    return self.send(404, {})
+            except Busy as exc:
+                return self.send(409, {"error": str(exc)})
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                return self.send(400, {"error": str(exc)})
+            self.send(200, {"result": result})
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, default=Path.home()/".tritrack-web"/"development.sqlite")
+    parser.add_argument("--fixture", type=Path, default=FIXTURE)
+    parser.add_argument("--port", type=int, default=8040)
+    args = parser.parse_args()
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler(Manager(args.db, args.fixture))) as server:
+        print(f"http://127.0.0.1:{server.server_port}", flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

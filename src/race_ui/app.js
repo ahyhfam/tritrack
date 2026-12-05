@@ -1,0 +1,102 @@
+const $ = id => document.getElementById(id);
+const labels = {ok:"정상",empty:"0건",review:"확인 필요",failed:"실패"};
+const fields = {name:"대회명",race:"출발 일시",place:"출발 장소",start:"접수 시작",close:"접수 마감",fee:"참가비"};
+const modeName = mode => mode === "live" ? "실사이트" : "fixture";
+let targets = [], current = null, busy = false;
+const checked = new Set();
+function el(tag, text) {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function link(text,url) {
+  const a=el("a",text); a.href=url; a.target="_blank"; a.rel="noopener noreferrer"; return a;
+}
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const data=await res.json(); if(!res.ok) throw Error(data.error || "요청 실패"); return data;
+}
+function controls() {
+  $("refresh").disabled=busy || !checked.size;
+  $("live").disabled=busy; $("save").disabled=busy;
+}
+function render() {
+  $("rows").replaceChildren(); $("empty").hidden=!!targets.length; $("count").textContent=targets.length;
+  for (const t of targets) {
+    const row=el("tr"), pick=el("input"); pick.type="checkbox"; pick.setAttribute("aria-label",t.name+" 선택");
+    if (!t.active || !t.supported) checked.delete(t.id);
+    pick.disabled=busy || !t.active || !t.supported; pick.checked=checked.has(t.id);
+    pick.onchange=()=>{if(pick.checked) checked.add(t.id); else checked.delete(t.id); controls();};
+    const name=el("a",t.name); name.href="#manage";
+    name.onclick=e=>{e.preventDefault();edit(t);};
+    const first=el("td"), title=el("td"), last=el("td");
+    first.append(pick); title.append(name);
+    const h=t.history[0];
+    last.textContent=!t.supported?"수집 미지원":h?labels[h.status]:"검증 전";
+    if (!t.supported) last.append(el("small","연결된 수집기 없음"));
+    if (h) last.append(el("small",h.at+" · "+modeName(h.mode)));
+    row.append(first,title,el("td",t.active?"활성":"비활성"),last); $("rows").append(row);
+  }
+  controls(); details(targets.find(t=>t.id===current));
+}
+function edit(t) {
+  current=t.id; const f=$("editor").elements;
+  for(const k of ["name","guide","notice"]) f[k].value=t[k];
+  f.active.checked=!!t.active; $("formTitle").textContent="대회 수정"; $("save").textContent="저장"; $("reset").hidden=false;
+  details(t);
+}
+function details(t) {
+  const box=$("details"); box.replaceChildren(); box.className="";
+  if(!t) return;
+  box.className="panel"; box.append(el("h2",t.name),link("대회요강",t.guide)," · ",link("공지사항",t.notice),el("h3","수집 일정"));
+  if(!t.schedules.length) box.append(el("p","저장된 일정이 없습니다."));
+  for(const s of t.schedules) {
+    const item=el("article"); item.append(el("strong","제"+s.edition+"회 · "+s.course+" · "+modeName(s.mode)),
+      el("p",s.race+" · "+s.place),el("p","접수 "+s.start+" ~ "+s.close+" · "+s.fee.toLocaleString("ko-KR")+"원"),link("원문",s.source)); box.append(item);
+  }
+  box.append(el("h3","검증 이력 및 알림 후보"));
+  if(!t.history.length) box.append(el("p","검증 이력이 없습니다."));
+  for(const h of t.history) {
+    const item=el("article"); item.append(el("strong",labels[h.status]+" · "+modeName(h.mode)),el("small",h.at));
+    if(h.error) item.append(el("p",h.error));
+    if(h.status==="empty") item.append(el("p","원문에 등록된 대회가 없습니다."));
+    for(const r of h.review||[]) item.append(el("p",r.course+" · "+r.reason),link("확인 원문",r.source));
+    for(const c of h.candidates) {
+      item.append(el("h4",(c.kind==="new"?"신규 회차":"일정 변경")+" · 제"+c.edition+"회"));
+      if(c.kind==="new") for(const [course,v] of Object.entries(c.after))
+        item.append(el("p",course+" · 등록 전 → "+Object.entries(v).map(([k,x])=>(fields[k]||k)+" "+x).join(" · ")));
+      else for(const [k,v] of Object.entries(c.changes))
+        item.append(el("p",c.course+" · "+(fields[k]||k)+" "+(v.before??"등록 전")+" → "+v.after));
+      item.append(link("후보 원문",c.source));
+    }
+    if(!h.candidates.length) item.append(el("small","알림 후보 0건")); box.append(item);
+  }
+}
+async function reload() { targets=await api("/api/targets"); render(); }
+$("editor").onreset=()=>{current=null;$("formTitle").textContent="대회 등록";$("save").textContent="등록";$("reset").hidden=true;details(null);};
+$("editor").onsubmit=async e=>{
+  e.preventDefault();const f=e.target.elements;
+  try {
+    const r=await api("/api/targets",{id:current,name:f.name.value,guide:f.guide.value,notice:f.notice.value,active:f.active.checked});
+    await reload(); edit(targets.find(t=>t.id===r.result)); $("message").textContent="저장했습니다.";
+  } catch(e) {$("message").textContent=e.message;}
+};
+$("refresh").onclick=async ()=>{
+  if(busy||!checked.size)return;
+  const ids=[...checked],live=$("live").checked;
+  busy=true;$("live").checked=false;render();$("message").textContent="갱신 중…";
+  try {
+    const r=await api("/api/refresh",{ids,live,token:crypto.randomUUID()});
+    await reload(); edit(targets.find(t=>t.id===ids[0])); $("message").textContent=r.result+"개 대회 검증 완료";
+  } catch(e){$("message").textContent=e.message;}
+  finally{busy=false;render();}
+};
+function tab() {
+  const page=["#dashboard","#reviews"].includes(location.hash)?location.hash:"#manage";
+  $("manage").hidden=page!=="#manage"; $("placeholder").hidden=page==="#manage";
+  for(const a of document.querySelectorAll("nav a")){
+    if(a.hash===page){a.setAttribute("aria-current","page");$("placeholder").firstElementChild.textContent=a.textContent;}
+    else a.removeAttribute("aria-current");
+  }
+}
+onhashchange=tab;tab();reload().catch(e=>{$("message").textContent=e.message;});
