@@ -26,6 +26,24 @@ def read_public(url):
         return body.decode(response.headers.get_content_charset() or "utf-8")
 
 
+# 261205TT005U_FIX02: 요강의 링크 제목은 본문 회차·대회일의 근거에서 제외한다.
+class GuidePage(Page):
+    def handle_data(self, data):
+        if self.anchor is None:
+            super().handle_data(data)
+
+
+# 261205TT005U_FIX02: 단일 요강의 회차와 일시를 짝짓고 더 새 공지만 먼저 게시된 전환기는 보류한다.
+def guide_edition(pattern, guide, titles):
+    editions = set(re.findall(pattern, guide))
+    if len(editions) != 1 or len(re.findall(r"대회일시\s*" + DATE, guide)) != 1:
+        return None
+    edition = int(editions.pop())
+    if any(int(n) > edition for title in titles for n in re.findall(pattern, title)):
+        return None
+    return edition
+
+
 def snapshot(name, live, read=read_public):
     guide, notice = SOURCES[name]
     if name == "경주벚꽃마라톤":
@@ -36,10 +54,16 @@ def snapshot(name, live, read=read_public):
         edition, rows, issues = collect(cherry_page if live else fixture_reader(FIXTURE))
         return edition, rows, "종목 일정 확인 필요" if any(issues.values()) else ""
     if live:
-        guide_text, notice_text = (Page(read(url)).text for url in (guide, notice))
+        guide_parser = GuidePage if name in ("서울하프마라톤", "양평마라톤") else Page
+        guide_text = guide_parser(read(guide)).text
+        listing = Page(read(notice))
+        notice_text = listing.text
+        # 261205TT005U_FIX02: 서로 다른 게시물 제목의 회차와 변경 문구가 합쳐지지 않도록 경계를 유지한다.
+        titles = [title for _, title in listing.links] or listing.parts
     else:
         samples = json.loads((FIXTURE.parent / "tritrack.json").read_text())
         guide_text, notice_text = samples[name]
+        titles = (notice_text or "").splitlines()
         if guide_text is None:
             raise OSError("fixture unavailable")
     if not guide_text or not notice_text:
@@ -58,14 +82,17 @@ def snapshot(name, live, read=read_public):
                 rows[course] = dict(race=timestamp(race[1]), start=timestamp(match[1]) if match else None,
                                     close="선착순 마감" if match else None)
         if rows and all(r["race"] for r in rows.values()):
-            reason = "추가 접수 공지 확인 필요" if re.search(r"추가\s*(?:참가신청|접수)|일정\s*변경", notice_text) else ""
+            # 261205TT005U_FIX02: 같은 회차가 명시된 개별 공지에만 추가 접수·일정 변경 표시를 연결한다.
+            pattern = r"(?<!\d)(\d{4})\s*서울하프마라톤"
+            edition = guide_edition(pattern, guide_text, titles)
+            current_change = any(set(re.findall(pattern, title)) == {str(edition)}
+                                 and re.search(r"추가\s*(?:참가신청|접수)|일정\s*변경", title)
+                                 for title in titles)
+            reason = "추가 접수 공지 확인 필요" if current_change else ""
             for row in rows.values():
                 if not row["start"] or row["start"] > row["race"]:
                     row["start"] = None
                     reason = "접수 일정 확인 필요"
-            # 261205TT005U_FIX01: 공식 대회명에 붙은 단일 연도를 회차로 사용해 일정 이동과 구분한다.
-            editions = set(re.findall(r"(20\d{2})\s*서울하프마라톤", guide_text + " " + notice_text))
-            edition = int(editions.pop()) if len(editions) == 1 else None
             return edition, rows, reason if edition else "공식 회차 확인 필요"
     if name == "양평마라톤":
         race = re.search(r"대회일시\s*(" + DATE + ")", guide_text)
@@ -74,9 +101,8 @@ def snapshot(name, live, read=read_public):
             period = re.search(r"접수기간\s*(\d+월\s*\d+일\([월화수목금토일]\)\s*\d+시)", guide_text)
             rows = {c.strip(): dict(race=timestamp(race[1]), start_text=period[1] if period else None)
                     for c in courses[1].split(",")}
-            # 261205TT005U_FIX01: 양평 공식 명칭의 회차 번호와 미확정 접수 연도를 분리한다.
-            editions = set(re.findall(r"제\s*(\d+)\s*회\s*양평이봉주마라톤", guide_text + " " + notice_text))
-            edition = int(editions.pop()) if len(editions) == 1 else None
+            # 261205TT005U_FIX02: 양평의 대회일도 동일 요강에 명시된 회차에만 귀속한다.
+            edition = guide_edition(r"제\s*(\d+)\s*회\s*양평이봉주마라톤", guide_text, titles)
             return edition, rows, "접수 연도·마감 확인 필요" if edition else "공식 회차 확인 필요"
     return None, {}, "공식 요강과 공지에서 회차·종목별 일정 확인 필요"
 

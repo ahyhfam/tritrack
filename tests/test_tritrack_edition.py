@@ -60,3 +60,45 @@ def test_preexisting_row_first_date_and_ended():
     batch(db, False, lambda *_: (edition+1, rows, reason), datetime(2027, 1, 1, tzinfo=KST))
     assert db.execute("SELECT count(*) FROM previews").fetchone()[0] == 0
     assert representative("date-change")["변경"] == "2026-04-04 → 2026-04-05"
+
+
+@pytest.mark.parametrize("name,old,new", [
+    ("서울하프마라톤", "2026 서울하프마라톤", "2027 서울하프마라톤"),
+    ("양평마라톤", "제28회 양평이봉주마라톤", "제29회 양평이봉주마라톤"),
+])
+def test_mixed_guide_and_notice_batch(name, old, new):
+    from src.tritrack_sources import FIXTURE
+
+    guide, _ = json.loads((FIXTURE.parent / "tritrack.json").read_text())[name]
+    urls = SOURCES[name]
+    pages = {urls[0]: guide, urls[1]: f"<a>{old} 안내</a>"}
+    db = sqlite3.connect(":memory:")
+    setup(db, "fixture", [(1, name, 1, *urls)])
+
+    def run():
+        batch(db, False, lambda adapter, _: snapshot(adapter, True, pages.__getitem__),
+              datetime(2025, 1, 1, tzinfo=KST))
+
+    run()
+    baseline = db.execute("SELECT * FROM editions").fetchall()
+    pages[urls[1]] = f"<a>{new} 일정 변경</a>"
+    for ambiguous in (guide, guide.replace(old, ""), guide.replace(old, f"<a>{new}</a>")):
+        pages[urls[0]] = ambiguous
+        run()
+        assert db.execute("SELECT * FROM editions").fetchall() == baseline
+        assert db.execute("SELECT status FROM targets").fetchone()[0] == "확인 필요"
+        assert db.execute("SELECT count(*) FROM previews").fetchone()[0] == 1
+    pages[urls[0]] = guide.replace(old, new).replace("대회일시 2026년", "대회일시 2027년")
+    pages[urls[1]] = f"<a>{old} 추가 접수</a><a>{new} 안내</a><a>일정 변경</a>"
+    run()
+    run()
+    events = [json.loads(v) for v, in db.execute("SELECT message FROM previews")]
+    assert len(events) == 2 and events[-1]["title"] == "[테스트] 대회 최초 등록"
+    assert events[-1]["대회일"].startswith("2027-")
+    assert events[-1]["회차"] == (2027 if name == "서울하프마라톤" else 29)
+    if name == "서울하프마라톤":
+        assert events[-1]["접수확인"] == "확인"
+        pages[urls[1]] += f"<a>{new} 추가 접수</a>"
+        run()
+        assert db.execute("SELECT reason FROM targets").fetchone()[0] == "추가 접수 공지 확인 필요"
+    db.close()
