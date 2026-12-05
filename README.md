@@ -126,16 +126,27 @@ echo jenkins > "$HOME/.tritrack-deploy/mode"
 ### 점검과 백업
 
 1. `./scripts/migrate_monitoring.sh`는 계획만 출력한다. 실제 전환 전 복구 담당자와 다운타임을 정하고 백업과 신규 볼륨을 위한 공간을 확보한다. Jenkins 작업과 대체 실행을 중지한다. 기존 프로젝트 이름은 `monitoring`이다. 기존 Compose 파일로 컨테이너 ID, 각 Mount의 Source/Name과 Destination, Grafana 설정 한 건, Loki 로그 한 줄, 특정 시각의 Prometheus 값과 쿼리를 기록한다. Alloy 위치 볼륨 `monitoring_alloy-data`와 호스트 로그 디렉터리도 식별·백업한다.
-2. **기존 릴리스**에서 `docker compose -p monitoring -f infra/monitoring/docker-compose.yml stop`을 실행한다. 컨테이너와 익명 볼륨을 그대로 보관한다. 각 서비스가 정상 종료됐는지 확인하고, 보관한 컨테이너 ID에서 아래처럼 전체 트리를 복사한다. Grafana SQLite의 WAL/SHM, Loki WAL과 인덱스, Prometheus WAL과 TSDB 블록도 대상이다. 아래 변수는 실제 확인한 컨테이너 ID이고, 현재 디렉터리는 권한 0700의 신규 백업 디렉터리다.
+2. **기존 릴리스**에서 `docker compose -p monitoring -f infra/monitoring/docker-compose.yml stop`을 실행한다. 컨테이너와 익명 볼륨을 그대로 보관한다. 각 서비스가 정상 종료됐는지 확인하고, 보관한 컨테이너 ID에서 아래처럼 전체 트리를 복사한다. Grafana SQLite의 WAL/SHM, Loki WAL과 인덱스, Prometheus WAL과 TSDB 블록도 대상이다. 아래 변수는 실제 확인한 컨테이너 ID이고, 현재 디렉터리는 백업을 보관할 상위 디렉터리다. 출력된 신규 디렉터리 경로를 이후 단계의 BACKUP_DIR로 사용한다.
 
    ```bash
-   umask 077
-   docker cp -a "$GRAFANA_ID:/var/lib/grafana/." - > grafana.tar
-   docker cp -a "$LOKI_ID:/loki/." - > loki.tar
-   docker cp -a "$PROMETHEUS_ID:/prometheus/." - > prometheus.tar
-   shasum -a 256 grafana.tar loki.tar prometheus.tar > SHA256SUMS
-   shasum -a 256 -c SHA256SUMS
-   shasum -a 256 SHA256SUMS
+   # 261205TT002C_FIX02: 백업 복사가 모두 성공한 경우에만 매니페스트를 만든다.
+   (
+     set -eu
+     umask 077
+     backup_dir=$(mktemp -d "$PWD/tritrack-backup.XXXXXXXX")
+     cd "$backup_dir"
+     pwd -P
+     docker cp -a "$GRAFANA_ID:/var/lib/grafana/." - > grafana.tar.part
+     mv grafana.tar.part grafana.tar
+     docker cp -a "$LOKI_ID:/loki/." - > loki.tar.part
+     mv loki.tar.part loki.tar
+     docker cp -a "$PROMETHEUS_ID:/prometheus/." - > prometheus.tar.part
+     mv prometheus.tar.part prometheus.tar
+     shasum -a 256 grafana.tar loki.tar prometheus.tar > SHA256SUMS.part
+     shasum -a 256 -c SHA256SUMS.part
+     mv SHA256SUMS.part SHA256SUMS
+     shasum -a 256 SHA256SUMS
+   )
    ```
 
 3. `tar -tvf`로 루트 기준 상대 경로, 소유권과 실제 데이터 파일을 확인한다. 일반 파일과 디렉터리만 허용한다. Grafana DB와 플러그인, Loki chunks/WAL, Prometheus WAL/블록이 **원본의 데이터**인지 검증한다. 격리 복원 후 위에 기록한 설정·로그·시계열 조회가 일치해야 운영 복구에 사용한다. 백업을 읽기 전용으로 보관하고 검증한 목록의 SHA-256을 별도로 기록한다. 백업에는 서비스 자격 증명이 포함될 수 있다.
