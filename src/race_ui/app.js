@@ -14,7 +14,7 @@ function link(text,url) {
 }
 async function api(path, body) {
   const res = await fetch(path, body === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-  const data=await res.json(); if(!res.ok) throw Error(data.error || "요청 실패"); return data;
+  const data=await res.json(); if(!res.ok && !data.change) throw Error(data.error || "요청 실패"); return data;
 }
 function controls() {
   $("refresh").disabled=busy || !checked.size;
@@ -77,7 +77,23 @@ $("editor").onreset=()=>{current=null;$("formTitle").textContent="대회 등록"
 $("editor").onsubmit=async e=>{
   e.preventDefault();const f=e.target.elements;
   try {
-    const r=await api("/api/targets",{id:current,name:f.name.value,guide:f.guide.value,notice:f.notice.value,active:f.active.checked});
+    const draft={id:current,name:f.name.value,guide:f.guide.value,notice:f.notice.value,active:f.active.checked};
+    let r=await api("/api/targets",draft);
+    // 261205TT004C_FIX01: 서버가 식별한 원본 차이를 표시하고 명시적 확인 후 새 등록을 요청한다.
+    if(r.change){
+      const change=r.change, dialog=$("confirmSource");
+      $("promptText").textContent=change.domain_changed
+        ? "대회 주소가 다른 도메인으로 바뀌었어요. 기존 대회와 수집 이력은 그대로 두고, 변경한 주소를 새 대회로 등록할까요?"
+        : "같은 수집 원본인지 확인할 수 없습니다. 변경한 주소를 새 대회로 등록할까요?";
+      $("addresses").textContent=["요강","공지"].map((label,i)=>
+        label+" 기존: "+change.previous[i]+"\n"+label+" 변경: "+change.proposed[i]).join("\n");
+      dialog.returnValue="cancel";
+      const closed=new Promise(resolve=>dialog.addEventListener("close",resolve,{once:true}));
+      dialog.showModal(); await closed;
+      if(dialog.returnValue!=="create") return;
+      r=await api("/api/targets",{...draft,confirmation:change.token});
+      if(r.change) throw Error("주소 변경을 다시 확인하세요.");
+    }
     await reload(); edit(targets.find(t=>t.id===r.result)); $("message").textContent="저장했습니다.";
   } catch(e) {$("message").textContent=e.message;}
 };

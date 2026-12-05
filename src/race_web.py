@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from .cherry import FIXTURE
-from .race_manager import Busy, Manager
+from .race_manager import Busy, Manager, SourceChange
 
 ASSETS = Path(__file__).with_name("race_ui")
 
@@ -47,11 +47,14 @@ def handler(manager):
                     raise ValueError("요청 크기를 확인하세요.")
                 data = json.loads(self.rfile.read(size))
                 if self.path == "/api/targets":
-                    result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"))
+                    result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"), data.get("confirmation"))
                 elif self.path == "/api/refresh":
                     result = manager.refresh(data["ids"], data["token"], data.get("live", False))
                 else:
                     return self.send(404, {})
+            # 261205TT004C_FIX01: 일반 저장과 원본 분리 확인 응답을 구분한다.
+            except SourceChange as exc:
+                return self.send(409, {"change": exc.details})
             except Busy as exc:
                 return self.send(409, {"error": str(exc)})
             except (ValueError, TypeError, KeyError, AttributeError) as exc:

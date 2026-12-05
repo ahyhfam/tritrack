@@ -140,3 +140,63 @@ def test_history_write_failure_rolls_back_schedule(tmp_path, monkeypatch):
     assert row["schedules"] == []
     assert row["history"][0]["status"] == "failed"
     assert row["history"][0]["candidates"] == []
+
+
+@pytest.mark.parametrize("guide,notice,domain", [
+    ("https://other.invalid/guide", LIST, True),
+    (GUIDE, "https://other.invalid/notice", True),
+    (GUIDE + "?different=1", LIST, False),
+])
+def test_confirm_new_source(tmp_path, guide, notice, domain):
+    from src.race_manager import SourceChange
+    adapter = lambda live: collect(lambda url: FUTURE if url == GUIDE else "공지사항 총 0건")
+    app = Manager(tmp_path/"test.sqlite", adapters={(GUIDE, LIST): adapter})
+    i = app.save("경주", GUIDE, LIST, True)
+    app.refresh([i], token())
+    before = app.view()
+    args = ("경주", guide, notice, False, i)
+    with pytest.raises(SourceChange) as prompt:
+        app.save(*args)
+    change = prompt.value.details
+    assert change["domain_changed"] == domain
+    with pytest.raises(SourceChange):
+        app.save("다른 변경안", guide, notice, False, i, change["token"])
+    assert before == app.view()
+    with app.writer(), pytest.raises(Busy):
+        app.save(*args, change["token"])
+    j = app.save(*args, change["token"])
+    with pytest.raises(ValueError, match="이미 등록"):
+        app.save(*args, change["token"])
+    old, new = app.view()
+    assert old == before[0] and old["history"][0]["candidates"]
+    assert new["id"] == j != i and not new["active"]
+    assert new["schedules"] == new["history"] == []
+
+
+def test_only_configured_alias_is_equivalent(tmp_path):
+    from src.race_manager import SourceChange
+    host = "www.cherrymarathon.co.kr"
+    app = Manager(tmp_path/"test.sqlite", aliases={"alias.invalid":host})
+    i = app.save("경주", GUIDE, LIST, True)
+    app.save("수정", GUIDE.replace(host, host.upper()), LIST.replace(host, "alias.invalid"), False, i)
+    [row] = app.view()
+    assert row["id"] == i and row["name"] == "수정" and not row["active"] and row["supported"]
+    with pytest.raises(SourceChange):
+        app.save("수정", GUIDE.replace(host,host[4:]), LIST, False, i)
+
+
+def test_legacy_registry_keeps_ids_and_history(tmp_path):
+    import sqlite3
+    path = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute("""CREATE TABLE targets(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+                   guide TEXT UNIQUE NOT NULL, notice TEXT NOT NULL, active INTEGER NOT NULL)""")
+        db.execute("INSERT INTO targets VALUES(7,'경주',?,?,1)", (GUIDE, LIST))
+        db.execute("""CREATE TABLE history(id INTEGER PRIMARY KEY, target INTEGER NOT NULL, token TEXT NOT NULL,
+                   at TEXT NOT NULL, mode TEXT NOT NULL, result TEXT NOT NULL, UNIQUE(target,token))""")
+        db.execute("""INSERT INTO history VALUES(1,7,'done','2026-12-05','fixture',
+                   '{"status":"ok","candidates":[]}')""")
+    app = Manager(path)
+    [old] = app.view()
+    assert old["id"] == 7 and old["history"][0]["at"] == "2026-12-05"
+    assert Manager(path).view() == [old]

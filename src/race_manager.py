@@ -2,6 +2,8 @@
 from contextlib import closing, contextmanager
 from datetime import datetime
 import fcntl
+import hmac
+import secrets
 import json
 import sqlite3
 from urllib.parse import urlsplit
@@ -15,6 +17,13 @@ class Busy(Exception):
     pass
 
 
+class SourceChange(Exception):
+    def __init__(self, previous, proposed, token):
+        self.details = {"previous": previous, "proposed": proposed, "token": token,
+                        "domain_changed": any(urlsplit(a).hostname != urlsplit(b).hostname
+                                              for a, b in zip(previous, proposed))}
+
+
 def official_url(value):
     value = value.strip()
     url = urlsplit(value)
@@ -25,16 +34,27 @@ def official_url(value):
 
 
 class Manager:
-    def __init__(self, path, fixture=FIXTURE, adapters=None):
+    def __init__(self, path, fixture=FIXTURE, adapters=None, aliases=None):
+        self.aliases = dict(aliases or {})
+        self.confirm_key = secrets.token_bytes(32)
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         self.adapters = adapters if adapters is not None else {
             (GUIDE, LIST): lambda live: collect(fetch if live else fixture_reader(fixture))}
         with closing(self.connect()) as db:
+            # 261205TT004C_FIX01: 기존 ID를 유지하면서 요강·공지 주소 쌍으로 원본을 구분한다.
+            with self.writer(), db:
+                db.execute("BEGIN IMMEDIATE")
+                old = db.execute("SELECT sql FROM sqlite_master WHERE name='targets'").fetchone()
+                if old and "UNIQUE(guide,notice)" not in old[0]:
+                    db.execute("ALTER TABLE targets RENAME TO targets_old")
+                db.execute("""CREATE TABLE IF NOT EXISTS targets(
+                    id INTEGER PRIMARY KEY, name TEXT NOT NULL, guide TEXT NOT NULL,
+                    notice TEXT NOT NULL, active INTEGER NOT NULL, UNIQUE(guide,notice))""")
+                if old and "UNIQUE(guide,notice)" not in old[0]:
+                    db.execute("INSERT INTO targets SELECT id,name,guide,notice,active FROM targets_old")
+                    db.execute("DROP TABLE targets_old")
             db.executescript("""
-                CREATE TABLE IF NOT EXISTS targets(
-                    id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
-                    guide TEXT UNIQUE NOT NULL, notice TEXT NOT NULL, active INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS batches(token TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS history(
                     id INTEGER PRIMARY KEY, target INTEGER NOT NULL, token TEXT NOT NULL,
@@ -55,20 +75,52 @@ class Manager:
                 raise Busy("다른 갱신 또는 수정이 진행 중입니다.") from exc
             yield
 
-    def save(self, name, guide, notice, active, target=None):
+    # 261205TT004C_FIX01: 명시한 호스트 별칭만 통합하고 경로·쿼리·포트 차이는 보존한다.
+    def source(self, guide, notice):
+        def canonical(value):
+            url = urlsplit(official_url(value))
+            host = self.aliases.get(url.hostname, url.hostname)
+            netloc = f"[{host}]" if ":" in host else host
+            if url.port is not None:
+                netloc += f":{url.port}"
+            return url._replace(netloc=netloc).geturl()
+        return canonical(guide), canonical(notice)
+
+    def save(self, name, guide, notice, active, target=None, confirmation=None):
         if not isinstance(name, str) or not name.strip() or type(active) is not bool:
             raise ValueError("대회명과 활성 상태를 확인하세요.")
-        values = (name.strip(), official_url(guide), official_url(notice), active)
+        proposed = self.source(guide, notice)
+        values = (name.strip(), *proposed, active)
         with self.writer(), closing(self.connect()) as db, db:
-            try:
-                if target is None:
-                    return db.execute("INSERT INTO targets(name,guide,notice,active) VALUES(?,?,?,?)", values).lastrowid
-                if not db.execute("UPDATE targets SET name=?,guide=?,notice=?,active=? WHERE id=?",
-                                  (*values, target)).rowcount:
+            entries = db.execute("SELECT * FROM targets").fetchall()
+            if any(r["name"].casefold() == values[0].casefold() for r in entries):
+                original_name = next((r["name"] for r in entries if r["id"] == target), "")
+                if original_name.casefold() != values[0].casefold():
+                    raise ValueError("이미 등록된 대회명입니다.")
+            if target is not None:
+                original = next((r for r in entries if r["id"] == target), None)
+                if original is None:
                     raise ValueError("등록된 대회가 아닙니다.")
-            except sqlite3.IntegrityError as exc:
-                raise ValueError("이미 등록된 대회명 또는 요강 주소입니다.") from exc
-            return target
+                previous = self.source(original["guide"], original["notice"])
+                adapter = self.adapters.get(previous)
+                same_hosts = all(urlsplit(a).hostname == urlsplit(b).hostname for a, b in zip(previous, proposed))
+                same = previous == proposed or (same_hosts and adapter is not None and adapter is self.adapters.get(proposed))
+                # 261205TT004C_FIX01: 정확한 변경안을 확인한 경우에만 새 ID를 만들고 기존 행은 보존한다.
+                if not same:
+                    payload = json.dumps([target, previous, values]).encode()
+                    token = hmac.digest(self.confirm_key, payload, "sha256").hex()
+                    if not isinstance(confirmation, str) or not hmac.compare_digest(confirmation, token):
+                        raise SourceChange(previous, proposed, token)
+                elif confirmation is not None:
+                    raise ValueError("변경안을 다시 확인하세요.")
+                else:
+                    if any(r["id"] != target and self.source(r["guide"], r["notice"]) == proposed for r in entries):
+                        raise ValueError("이미 등록된 수집 원본입니다.")
+                    db.execute("UPDATE targets SET name=?,guide=?,notice=?,active=? WHERE id=?", (*values,target))
+                    return target
+            if any(self.source(r["guide"], r["notice"]) == proposed for r in entries):
+                raise ValueError("이미 등록된 수집 원본입니다.")
+            return db.execute("INSERT INTO targets(name,guide,notice,active) VALUES(?,?,?,?)", values).lastrowid
 
     def refresh(self, ids, token, live=False):
         if not isinstance(ids, list) or not ids or any(type(i) is not int for i in ids):
@@ -82,7 +134,7 @@ class Manager:
                 row = db.execute("SELECT * FROM targets WHERE id=?", (i,)).fetchone()
                 if row is None:
                     raise ValueError("등록된 대회가 아닙니다.")
-                adapter = self.adapters.get((row["guide"], row["notice"]))
+                adapter = self.adapters.get(self.source(row["guide"], row["notice"]))
                 if row["active"] and adapter:
                     selected.append((i, adapter))
             if not selected:
@@ -117,7 +169,7 @@ class Manager:
             has_races = db.execute("SELECT 1 FROM sqlite_master WHERE name='races'").fetchone()
             for row in targets:
                 i = row["id"]
-                row["supported"] = (row["guide"], row["notice"]) in self.adapters
+                row["supported"] = self.source(row["guide"], row["notice"]) in self.adapters
                 row["history"] = [dict(at=h["at"], mode=h["mode"], **json.loads(h["result"])) for h in
                                   db.execute("SELECT * FROM history WHERE target=? ORDER BY id DESC", (i,))]
                 row["schedules"] = []
