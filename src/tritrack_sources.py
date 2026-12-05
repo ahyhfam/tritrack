@@ -53,11 +53,20 @@ def snapshot(name, live, read=read_public):
         rows = {}
         for course, label in (("하프", r"Half\s*(?:\(21\.0975km\))?"), ("10K", "10km")):
             match = re.search(label + r"\s*참가신청\s*:\s*(" + DATE + r")\s*~\s*※?\s*선착순 마감", guide_text, re.I)
-            if match and race:
-                rows[course] = dict(race=timestamp(race[1]), start=timestamp(match[1]), close="선착순 마감")
-        if len(rows) == 2 and all(r["start"] and r["race"] and r["start"] <= r["race"] for r in rows.values()):
+            # 261205TT005U_FIX01: 대회일·종목이 확인되면 접수 시작 누락도 해당 필드에만 표시한다.
+            if race and re.search(label, guide_text, re.I):
+                rows[course] = dict(race=timestamp(race[1]), start=timestamp(match[1]) if match else None,
+                                    close="선착순 마감" if match else None)
+        if rows and all(r["race"] for r in rows.values()):
             reason = "추가 접수 공지 확인 필요" if re.search(r"추가\s*(?:참가신청|접수)|일정\s*변경", notice_text) else ""
-            return int(rows["하프"]["race"][:4]), rows, reason
+            for row in rows.values():
+                if not row["start"] or row["start"] > row["race"]:
+                    row["start"] = None
+                    reason = "접수 일정 확인 필요"
+            # 261205TT005U_FIX01: 공식 대회명에 붙은 단일 연도를 회차로 사용해 일정 이동과 구분한다.
+            editions = set(re.findall(r"(20\d{2})\s*서울하프마라톤", guide_text + " " + notice_text))
+            edition = int(editions.pop()) if len(editions) == 1 else None
+            return edition, rows, reason if edition else "공식 회차 확인 필요"
     if name == "양평마라톤":
         race = re.search(r"대회일시\s*(" + DATE + ")", guide_text)
         courses = re.search(r"참가부문\s*([가-힣a-zA-Z0-9 ,]+코스)", guide_text)
@@ -65,7 +74,10 @@ def snapshot(name, live, read=read_public):
             period = re.search(r"접수기간\s*(\d+월\s*\d+일\([월화수목금토일]\)\s*\d+시)", guide_text)
             rows = {c.strip(): dict(race=timestamp(race[1]), start_text=period[1] if period else None)
                     for c in courses[1].split(",")}
-            return None, rows, "접수 연도·마감 확인 필요"
+            # 261205TT005U_FIX01: 양평 공식 명칭의 회차 번호와 미확정 접수 연도를 분리한다.
+            editions = set(re.findall(r"제\s*(\d+)\s*회\s*양평이봉주마라톤", guide_text + " " + notice_text))
+            edition = int(editions.pop()) if len(editions) == 1 else None
+            return edition, rows, "접수 연도·마감 확인 필요" if edition else "공식 회차 확인 필요"
     return None, {}, "공식 요강과 공지에서 회차·종목별 일정 확인 필요"
 
 

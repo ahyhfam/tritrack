@@ -49,6 +49,45 @@ def preview(db, title, **fields):
     db.execute("INSERT INTO previews VALUES(?)", (encode(dict(title=title, **fields)),))
 
 
+# 261205TT005U_FIX01: 모든 종목에서 확인된 대회일을 KST 달력 날짜 하나로 비교한다.
+def race_day(rows):
+    days = set()
+    for row in rows.values():
+        try:
+            instant = datetime.fromisoformat(row.get("race") or "")
+        except ValueError:
+            return None
+        if instant.tzinfo is None:
+            return None
+        days.add(instant.astimezone(KST).date().isoformat())
+    return days.pop() if len(days) == 1 else None
+
+
+# 261205TT005U_FIX01: 기존 editions 행을 최초 저장 증거로 재사용해 이전 DB에서도 중복 알림을 막는다.
+def save_edition(db, target, name, edition, rows, reason, guide, at):
+    if edition is None or not rows:
+        return
+    previous = db.execute("SELECT details FROM editions WHERE target=? AND edition=?", (target, edition)).fetchone()
+    old_day = race_day(json.loads(previous[0])) if previous else None
+    day = race_day(rows)
+    if not day and previous:
+        return
+    db.execute("""INSERT INTO editions VALUES(?,?,?) ON CONFLICT(target,edition)
+                  DO UPDATE SET details=excluded.details""", (target, edition, encode(rows)))
+    # 261205TT005U_FIX01: 이미 지난 회차는 당일 시각까지 확인해 알림에서 제외한다.
+    if not day or all(datetime.fromisoformat(row["race"]) <= datetime.fromisoformat(at) for row in rows.values()):
+        return
+    fields = dict(대상=target, 대회=name, 회차=edition, 출처=guide)
+    # 261205TT005U_FIX01: 접수 확인 필요는 표시하고 최초 저장과 확정 날짜 변경만 알린다.
+    if not previous:
+        schedules = [f"{course} {row.get('start') or row.get('start_text') or '확인 필요'} ~ "
+                     f"{row.get('close') or '확인 필요'}" for course, row in rows.items()]
+        preview(db, "[테스트] 대회 최초 등록", **fields, 종목=list(rows), 접수일정=schedules,
+                대회일=day, 접수확인=reason or "확인")
+    elif old_day and old_day != day:
+        preview(db, "[테스트] 대회일 변경", **fields, 변경=f"{old_day} → {day}")
+
+
 def batch(db, live, collector=snapshot, now=None):
     run_id = str(uuid4())
     at = (now or datetime.now(KST)).astimezone(KST).isoformat()
@@ -73,14 +112,8 @@ def batch(db, live, collector=snapshot, now=None):
                 db.execute("DELETE FROM faults WHERE target=? AND stage=?", (target, stage))
             stage = "저장"
             with db:
-                if rows and not reason:
-                    fresh = db.execute("INSERT OR IGNORE INTO editions VALUES(?,?,?)",
-                                       (target, edition, encode(rows))).rowcount
-                    db.execute("UPDATE editions SET details=? WHERE target=? AND edition=?", (encode(rows), target, edition))
-                    if fresh and all(row["race"] > at for row in rows.values()):
-                        preview(db, "[테스트] 대회 최초 등록", 대상=target, 대회=adapter, 회차=edition,
-                                종목=list(rows), 접수일정=[f"{c} {r['start']} ~ {r['close']}" for c, r in rows.items()],
-                                대회일=next(iter(rows.values()))["race"], 출처=guide)
+                # 261205TT005U_FIX01: 회차 저장과 알림을 같은 트랜잭션으로 처리한다.
+                save_edition(db, target, adapter, edition, rows, reason, guide, at)
                 db.execute("UPDATE targets SET status=?,at=?,reason=?,observed=? WHERE id=?",
                            ("확인 필요" if reason else "성공", at, reason or ("" if rows else "0건"), encode(rows), target))
                 db.execute("DELETE FROM faults WHERE target=? AND stage=?", (target, stage))

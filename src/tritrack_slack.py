@@ -14,20 +14,32 @@ from urllib.request import ProxyHandler, Request, build_opener
 from .cherry_source import KST, NoRedirect
 from .tritrack import APP_ID, SOURCES, batch, encode, setup
 
-KINDS = ("registration", "error")
+# 261205TT005U_FIX01: 날짜 변경도 격리된 수동 테스트 이벤트로 선택한다.
+KINDS = ("registration", "error", "date-change")
 
 
 def representative(kind):
     name = "경주벚꽃마라톤"
     with closing(sqlite3.connect(":memory:")) as db:
         setup(db, "fixture", [(1, name, 1, *SOURCES[name])])
-        if kind == "registration":
+        # 261205TT005U_FIX01: 같은 fixture 회차의 합성 날짜 이동을 실제 배치 경로에서 검증한다.
+        if kind in ("registration", "date-change"):
             batch(db, False, now=datetime(2025, 1, 1, tzinfo=KST))
+            if kind == "date-change":
+                from datetime import timedelta
+                from .tritrack_sources import snapshot
+
+                def shifted(adapter, live):
+                    edition, rows, reason = snapshot(adapter, False)
+                    for row in rows.values():
+                        row["race"] = (datetime.fromisoformat(row["race"]) + timedelta(days=1)).isoformat()
+                    return edition, rows, reason
+                batch(db, False, shifted, now=datetime(2025, 1, 1, tzinfo=KST))
         else:
             def controlled_error(*args):
                 raise TimeoutError()
             batch(db, False, controlled_error)
-        return json.loads(db.execute("SELECT message FROM previews").fetchone()[0])
+        return json.loads(db.execute("SELECT message FROM previews ORDER BY rowid DESC LIMIT 1").fetchone()[0])
 
 
 def slack(channel, event, token):
