@@ -9,6 +9,8 @@ Apple Silicon 맥북에서 샘플 배치를 한 번 실행하고, 같은 실행 
 
 Grafana 설정, Loki 로그, Prometheus 시계열은 이름이 고정된 외부 Docker 볼륨에 저장한다. 최초 전환 때는 중지된 기존 서비스의 검증된 백업을 빈 볼륨으로 한 번 복원한다. Alloy 위치와 호스트 원본 로그는 기존 위치를 사용한다. 배포 성공 기록에는 서비스 준비, 이번 샘플의 로그 수집과 메트릭 조회까지 필요하다.
 
+경주벚꽃마라톤 수동 수집기는 대회요강과 같은 회차의 접수 공지를 대조해 종목별 마지막 정상값을 별도 SQLite에 보관한다. 신규 회차와 유효한 변경은 실행 결과 JSON에서 확인할 수 있다.
+
 ## 구조
 
 ```mermaid
@@ -39,6 +41,30 @@ flowchart TD
 ```
 
 배치 진입점은 `src/main.py`, 로그와 메트릭 구현은 `src/common/`, 스택 설정은 `infra/monitoring/`에 있다. Pushgateway 주소는 호스트에서 기본값 `http://localhost:9091`을 사용한다. 같은 Compose 네트워크에서 배치를 실행할 때는 `PUSHGATEWAY_URL=http://pushgateway:9091`로 지정한다.
+
+## 경주벚꽃마라톤 수동 수집
+
+```mermaid
+flowchart LR
+    S["기본 HTML fixture 또는 명시한 공식 사이트"] --> V["회차·필수 값·KST 날짜·공지 대조"]
+    V -->|정상 종목| D["별도 SQLite의 마지막 정상값"] --> C["신규 회차 1건 또는 종목별 변경"]
+    V -->|충돌·누락| R["확인 필요 기록 · 해당 종목 정상값 보존"]
+    S -->|명시적 빈 결과 또는 수집 실패| E["empty 또는 failed · 저장값 보존"]
+```
+
+저장소 루트에서 Python 3.12로 실행한다.
+
+```bash
+python -m src.cherry
+python -m src.cherry --db /tmp/cherry-demo.sqlite
+python -m src.cherry --live
+```
+
+기본 입력은 제33회 요강과 빈 공지 목록을 담은 작은 fixture다. 첫 실행은 종료된 회차의 종목 3개를 저장하고 후보는 0건을 반환한다. 기본 파일은 `~/.tritrack-collector/cherry-fixture.sqlite`, 실사이트를 명시하면 `cherry-live.sqlite`다. `--db`에는 수집 전용 파일을 지정한다. 다른 로컬 자료는 `--fixture 디렉터리`로 선택하며 `guide.html`, `list.html`, 목록에서 선택한 게시글별 `notice-번호.html`을 사용한다.
+
+`races`의 키는 원본 사이트 대회 ID·회차·종목이다. 대회명, KST 출발 일시와 장소, 종목별 접수 시작·마감·원화 참가비, 요강 URL과 마지막 값 수집 시각을 저장한다. 같은 값이면 기존 행과 시각을 유지한다. `reviews`에는 확인 사유, 원문 URL, 최초 관찰 시각이 남는다. `candidates`는 해당 실행에서 커밋한 신규·변경 목록이다. 종료 회차는 보관만 한다.
+
+실사이트 모드는 공식 요강과 지정된 공지 목록 한 페이지, 제목에 같은 회차와 접수·참가비가 표시된 해당 게시판의 공개 상세만 GET한다. 요청 타임아웃은 8초이며 리디렉션은 거부한다. 홈페이지의 다른 링크나 첨부물은 열지 않는다. `empty`는 요강의 명시적 빈 결과, `failed`는 통신·구조 오류(종료 코드 1), `review`는 값 확인이 필요한 상태다. 공지 목록의 ‘총 0건’과 고정 공지가 함께 표시될 수 있어 게시글 링크도 확인한다.
 
 ## 맥북 실행 및 확인
 
