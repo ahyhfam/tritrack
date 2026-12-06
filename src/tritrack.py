@@ -5,8 +5,10 @@ from datetime import datetime
 import fcntl
 from http.client import HTTPException
 import json
+import os
 from pathlib import Path
 import sqlite3
+from tempfile import NamedTemporaryFile
 from uuid import uuid4
 from urllib.error import HTTPError
 
@@ -15,7 +17,7 @@ from .tritrack_delivery import PRODUCTION_ID, create_queue, credentials, deliver
 from .tritrack_sources import Pending, SOURCES
 from .tritrack_public import public_snapshot
 from .race_fields import gaps
-from .observability import Run, current_run, execution
+from .observability import Run, current_run, directory, execution
 
 APP_ID = 0x54543035
 PAIRS = {pair: name for name, pair in SOURCES.items()}
@@ -205,17 +207,46 @@ def report(db):
     return dict(targets=targets, previews=[json.loads(r[0]) for r in db.execute("SELECT message FROM previews ORDER BY rowid")])
 
 
+# 261206TT004U_FIX01: 같은 디렉터리의 비공개 임시 파일을 다시 읽어 검증한 뒤 마지막 보고서를 교체한다.
+def publish_report(path, result):
+    with NamedTemporaryFile(mode="w+", encoding="utf-8", dir=path.parent,
+                            prefix=".latest-result-", suffix=".tmp", delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(result, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.flush()
+            stream.seek(0)
+            verified = json.load(stream)
+            if not isinstance(verified, dict) or not all(
+                isinstance(verified.get(key), list) for key in ("targets", "previews", "deliveries")
+            ):
+                raise ValueError("수집 보고서 형식 오류")
+            os.fsync(stream.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
 def main(argv=None, collector=public_snapshot, transport=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path)
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--production-db", type=Path, help="실수집과 운영 발송 상태 전용 DB")
     parser.add_argument("--send-slack", metavar="APPROVED_CHANNEL")
-    parser.add_argument("--trigger", choices=("manual", "scheduled"), default="manual")
+    # 261206TT004U_FIX01: Jenkins 직접 원인이 타이머뿐일 때만 예약 실행으로 계측한다.
+    trigger = parser.add_mutually_exclusive_group()
+    trigger.add_argument("--trigger", choices=("manual", "scheduled"), default="manual")
+    trigger.add_argument("--jenkins-causes", metavar="CAUSE_CLASSES",
+                         help="현재 빌드의 직접 원인 클래스명(쉼표 구분)")
+    # 261206TT004U_FIX01: Jenkins가 실행 유형과 독립적으로 비공개 결과 파일을 요청할 수 있게 한다.
+    parser.add_argument("--report-file", type=Path, metavar="LATEST_RESULT_JSON")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--show", action="store_true")
     action.add_argument("--import-targets", type=Path)
     args = parser.parse_args(argv)
+    if args.jenkins_causes is not None:
+        causes = set(args.jenkins_causes.split(","))
+        args.trigger = "scheduled" if causes == {"hudson.triggers.TimerTrigger$TimerTriggerCause"} else "manual"
     if args.production_db and (not args.live or args.db):
         parser.error("--production-db에는 --live가 필요하며 --db와 함께 사용할 수 없습니다.")
     if args.send_slack is not None:
@@ -229,6 +260,14 @@ def main(argv=None, collector=public_snapshot, transport=None):
     if args.production_db:
         mode = "production"
     path = (args.production_db or args.db or Path.home() / ".tritrack-preview" / f"{mode}.sqlite").resolve()
+    # 261206TT004U_FIX01: 파일 전달은 운영 수집 전용이며 DB와 로그 디렉터리를 보호한다.
+    if args.report_file:
+        dest = args.report_file
+        if not args.production_db or args.show or args.import_targets:
+            parser.error("--report-file은 운영 실수집에만 사용할 수 있습니다.")
+        if (dest.name != "latest-result.json" or dest.is_symlink() or dest.resolve() == path
+                or dest.resolve().is_relative_to(directory().resolve()) or not dest.parent.is_dir()):
+            parser.error("로그 밖의 별도 디렉터리에 latest-result.json을 지정하세요.")
     path.parent.mkdir(parents=True, exist_ok=True)
     imported = None
     if args.import_targets:
@@ -263,12 +302,19 @@ def main(argv=None, collector=public_snapshot, transport=None):
                     from .tritrack_slack import slack
                     run.stage = "delivery"
                     deliver(db, args.send_slack, token, transport or slack)
-            if run and run.trigger == "scheduled":
+            # 261206TT004U_FIX01: 명시적 파일 출력은 배치 잠금 안에서 완료하고 콘솔 출력을 생략한다.
+            if args.report_file and run.delivery_failed:
+                raise RuntimeError("발송 미완료로 이전 보고서를 유지합니다.")
+            if run and run.trigger == "scheduled" and not args.report_file:
                 # Jenkins captures stdout. Only the dedicated telemetry stream is intended for logs.
                 return
             result = report(db)
             if args.production_db:
                 result["deliveries"] = [dict(row) for row in db.execute("SELECT * FROM deliveries ORDER BY event_id")]
+            if args.report_file:
+                run.stage = "report"
+                publish_report(args.report_file, result)
+                return
             print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
