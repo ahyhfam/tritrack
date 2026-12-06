@@ -3,7 +3,7 @@ TriTrack Project. (Ai 자동화)
 
 ## 개요
 
-수동 등록 대회 배치는 요강, 같은 회차 공지 상세, 고정된 공식 보완 출처를 대조한다. `--show` 결과에서 대상별 sources와 종목별 evidence로 URL·KST 조회 시각을 확인한다.
+수동 등록 대회 배치는 요강, 같은 회차 공지 상세, 고정된 공식 보완 출처를 대조한다. 서울하프는 공동 주최 측의 명시 회차와 양쪽 요강의 행사 근거·일시를 확인하고, 양평은 공식 게시판의 검토된 마감 게시물을 회차·제목으로 대조한다. `--show` 결과에서 대상별 sources와 종목별 evidence로 URL·KST 조회 시각을 확인한다.
 
 Apple Silicon 맥북에서 샘플 배치를 한 번 실행하고, 같은 실행 구간의 JSON 로그와 처리 결과를 Grafana Explore에서 확인한다. 샘플은 성공 1건과 실패 0건을 반환한다. main 대상 PR에서는 GitHub Actions가 단위 테스트를 실행한다.
 
@@ -309,7 +309,7 @@ python -m src.tritrack --live --production-db "$LIVE_DB" --send-slack "$DESTINAT
 ```mermaid
 flowchart LR
     A[등록된 활성 출처 쌍] --> B[요강과 공지 목록]
-    B --> C[같은 회차의 검토된 공지 상세]
+    B --> C[공식 게시판·제목·회차가 일치하는 상세]
     B --> D[고정된 주최 기관·공식 접수처 페이지]
     C --> E[회차·대회일·종목 근거 대조]
     D --> E

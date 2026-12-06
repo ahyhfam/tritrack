@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 from urllib.parse import urljoin
 
 from .cherry_source import DATE, KST, LIST, Page, timestamp, detail_number
-from .tritrack_sources import Pending, FIXTURE, SOURCES, read_public, snapshot
+from .tritrack_sources import GuidePage, Pending, FIXTURE, SOURCES, read_public, snapshot
 
 SPORT = "https://sports.seoul.go.kr/main/"
 SEOUL = SPORT + "SP03140000_user/program_view.do"
@@ -40,9 +40,9 @@ class Sources:
                 raise
         return self.cache[url]
 
-    def optional(self, url):
+    def optional(self, url, parser=Page):
         try:
-            return Page(self.get(url))
+            return parser(self.get(url))
         except (OSError, HTTPException, ValueError):
             return Page("")
 
@@ -76,20 +76,32 @@ def festival(sources):
 
 
 def seoul_host(sources, guide, notice, edition, rows, reason, overrides):
-    host = sources.optional(SEOUL).text
+    host_page = sources.optional(SEOUL)
+    host = host_page.text
     ident = re.search(r"대회명\s*(\d{4}) 서울하프마라톤\s*일\s*시\s*(" + DATE + ")", host)
     if ident:
         number = int(ident[1])
         if edition and number < edition:
             return edition, reason
-        original = Page(sources.get(guide)).text
-        titles = Page(sources.get(notice)).text
+        # 261206TT001U_FIX01: 원요강의 지난 회차 탐색 링크를 현재 대회의 회차 표기로 사용하지 않는다.
+        original = GuidePage(sources.get(guide)).text
+        notice_page = Page(sources.get(notice))
+        titles = [title for _, title in notice_page.links] or notice_page.parts
         marked = set(re.findall(r"(\d{4})\s*서울하프마라톤", original))
-        newer = any(int(v) > number for v in re.findall(r"(\d{4})\s*서울하프마라톤", titles))
-        matches = all(r["race"] == timestamp(ident[2]) for r in rows.values())
-        if (matches and not newer and marked <= {str(number)}
-                and ("서울하프마라톤" in original or edition == number)
-                and len(re.findall(r"대회일시\s*" + DATE, original)) == 1):
+        newer = any(int(v) > number for title in titles for v in re.findall(r"(\d{4})\s*서울하프마라톤", title))
+        # 261206TT001U_FIX01: 공식 접수처 링크와 두 요강의 종목·장소로 회차 미표기 본문의 행사 정체를 대조한다.
+        official_sites = {"https://www.seoulhalfmarathon.com", "http://www.seoulhalfmarathon.com",
+                          "https://seoulhalfmarathon.com", "http://seoulhalfmarathon.com"}
+        linked_guide = any(href.rstrip("/") in official_sites for href, _ in host_page.links)
+        matching_context = (linked_guide and set(rows) == {"하프", "10K"}
+                            and re.search(r"출발장소\s*광화문광장", original)
+                            and re.search(r"집결장소\s*광화문광장", host)
+                            and re.search(r"대회종목\s*하프.*?10km", host, re.I))
+        # 261206TT001U_FIX01: 같은 일시의 반복 표기는 합치되 다른 확정 일시가 하나라도 있으면 보류한다.
+        guide_times = {timestamp(m[0]) for m in re.finditer(r"대회일시\s*" + DATE, original)}
+        host_time = timestamp(ident[2])
+        if (host_time and guide_times == {host_time} and not newer and marked <= {str(number)}
+                and ("서울하프마라톤" in original or edition == number or matching_context)):
             edition = number
             overrides["edition"] = SEOUL
             if reason == "공식 회차 확인 필요":
@@ -99,8 +111,29 @@ def seoul_host(sources, guide, notice, edition, rows, reason, overrides):
     return edition, reason
 
 
+# 261206TT001U_FIX01: 공지 본문으로 확인한 190번은 목록의 읽기 동작을 실행하지 않고 고정 상세 주소로 연결한다.
+class YangBoardPage(Page):
+    closing_title = "참가신청은 4월 30일 까지 선착순 4천명 진행됩니다."
+    read_action = re.compile(
+        r"(?:javascript:\s*)?(?:go_?|board_?|fn_?)?(?:view|read)\s*"
+        r"\(\s*(['\"]?)190\1\s*\)\s*;?", re.I)
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        if tag == "a":
+            attributes = dict(attrs)
+            href = (attributes.get("href") or "").strip()
+            action = (attributes.get("onclick") or "").strip()
+            if href in ("", "#") and self.read_action.fullmatch(action):
+                self.anchor = (CLOSING, [])
+            elif not action and self.read_action.fullmatch(href):
+                self.anchor = (CLOSING, [])
+            elif action:
+                self.anchor = ("", [])
+
+
 def yang_notices(sources, edition, rows, reason, overrides):
-    listing = sources.optional(BOARD)
+    listing = sources.optional(BOARD, YangBoardPage)
     if not listing.text:
         edition, reason = None, "게시판 조회·추출 실패"
     if edition and any(int(n) > edition for n in re.findall(r"제(\d+)회\s*양평이봉주마라톤", listing.text)):
@@ -109,7 +142,7 @@ def yang_notices(sources, edition, rows, reason, overrides):
     for href, title in listing.links:
         url = urljoin(BOARD, href)
         title_editions = set(re.findall(r"제(\d+)회", title))
-        reviewed = url == CLOSING and edition == 28 and not title_editions
+        reviewed = url == CLOSING and edition == 28 and title.strip() == YangBoardPage.closing_title
         if not (edition and yang_detail(url) and (reviewed or title_editions == {str(edition)})
                 and re.search(r"참가신청|접수", title) and url not in visited):
             continue
