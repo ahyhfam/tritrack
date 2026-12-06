@@ -202,7 +202,7 @@ def labelled_primary(name, guide_text, notice_text):
     return edition, rows
 
 
-def public_snapshot(name, live, read=read_public):
+def public_snapshot(name, live, read=read_public, *, fixture=FIXTURE):
     guide, notice = SOURCES[name]
     plan = PLANS[name]
     if not live:
@@ -215,11 +215,11 @@ def public_snapshot(name, live, read=read_public):
                 raise HTTPError(url, 403, "", {}, None)
             if plan.detail is detail_number:
                 if url == guide:
-                    return (FIXTURE / "guide.html").read_text()
+                    return (fixture / "guide.html").read_text()
                 if url == LIST:
-                    return (FIXTURE / "list.html").read_text()
+                    return (fixture / "list.html").read_text()
                 if detail_number(url):
-                    return (FIXTURE / f"notice-{detail_number(url)}.html").read_text()
+                    return (fixture / f"notice-{detail_number(url)}.html").read_text()
             if url not in samples or samples[url] is None:
                 raise OSError("fixture unavailable")
             return samples[url]

@@ -7,14 +7,15 @@ from time import monotonic
 from .observability import WebMetrics
 from pathlib import Path
 
-from .cherry import FIXTURE
 from .race_batch_view import snapshot
+from .race_manual import Manual, public_snapshot
 from .race_manager import Busy, Manager, SourceChange
 
 ASSETS = Path(__file__).with_name("race_ui")
 
 
-def handler(manager, batch_db=None):
+def handler(manager, batch_db=None, collector=public_snapshot):
+    manual = Manual(manager, batch_db, collector)
     metrics = WebMetrics()
 
     class Handler(BaseHTTPRequestHandler):
@@ -93,7 +94,13 @@ def handler(manager, batch_db=None):
                 if self.path == "/api/targets":
                     result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"), data.get("confirmation"))
                 elif self.path == "/api/refresh":
-                    result = manager.refresh(data["ids"], data["token"], data.get("live", False))
+                    if set(data) != {"ids", "token"}:
+                        raise ValueError("대회 ID와 요청 번호를 확인하세요.")
+                    result = manual.preview(data["ids"], data["token"])
+                elif self.path == "/api/confirm":
+                    result = manual.confirm(data["token"])
+                elif self.path == "/api/cancel":
+                    result = manual.cancel(data["token"])
                 else:
                     return self.send(404, {})
             # 261205TT004C_FIX01: 일반 저장과 원본 분리 확인 응답을 구분한다.
@@ -112,14 +119,18 @@ def handler(manager, batch_db=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path.home()/".tritrack-web"/"development.sqlite")
-    parser.add_argument("--fixture", type=Path, default=FIXTURE)
+    parser.add_argument("--fixture", type=Path, help="외부 요청 없는 fixture 모드 · 경주 HTML 디렉터리")
     parser.add_argument("--port", type=int, default=8040)
     parser.add_argument("--batch-db", type=Path, help="운영 실수집 SQLite (읽기 전용)")
     args = parser.parse_args()
     if args.batch_db and (args.batch_db.resolve() == args.db.resolve() or
                           (args.db.exists() and args.batch_db.exists() and args.db.samefile(args.batch_db))):
         parser.error("웹 등록 DB와 배치 DB는 별도 경로를 지정하세요.")
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler(Manager(args.db, args.fixture), args.batch_db)) as server:
+    collector = public_snapshot
+    if args.fixture is not None:
+        def collector(name, live):
+            return public_snapshot(name, False, fixture=args.fixture)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler(Manager(args.db), args.batch_db, collector)) as server:
         print(f"http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
 

@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const labels = {ok:"정상",empty:"0건",review:"확인 필요",failed:"실패"};
-const fields = {name:"대회명",race:"출발 일시",place:"출발 장소",start:"접수 시작",close:"접수 마감",fee:"참가비"};
+const fields = {event_start:"행사 시작",event_end:"행사 종료",name:"대회명",race:"출발 일시",place:"출발 장소",start:"접수 시작",close:"접수 마감",fee:"참가비"};
 // 261205TT004C_FIX02: 화면 날짜·시간을 한국시간 형식으로 통일한다.
 const seoulTime = new Intl.DateTimeFormat("sv-SE", {
   timeZone:"Asia/Seoul", year:"numeric", month:"2-digit", day:"2-digit",
@@ -16,7 +16,7 @@ function displayTime(value) {
 function candidateValue(key, value) {
   return ["race","start","close"].includes(key) ? displayTime(value) : (value ?? "—");
 }
-const modeName = mode => mode === "live" ? "실사이트" : "fixture";
+const modeName = mode => mode === "manual" ? "수동 확인" : mode === "live" ? "실사이트" : "fixture";
 let targets = [], current = null, busy = false;
 const checked = new Set();
 function el(tag, text) {
@@ -33,7 +33,7 @@ async function api(path, body) {
 }
 function controls() {
   $("refresh").disabled=busy || !checked.size;
-  $("live").disabled=busy; $("save").disabled=busy;
+  $("save").disabled=busy;
 }
 function render() {
   $("rows").replaceChildren(); $("empty").hidden=!!targets.length; $("count").textContent=targets.length;
@@ -47,7 +47,7 @@ function render() {
     const first=el("td"), title=el("td"), last=el("td");
     first.append(pick); title.append(name);
     const h=t.history[0];
-    last.textContent=!t.supported?"수집 미지원":h?labels[h.status]:"검증 전";
+    last.textContent=!t.active?"비활성 · 선택 불가":!t.supported?"수집 미지원":h?(labels[h.status] || h.status):"검증 전";
     if (!t.supported) last.append(el("small","연결된 수집기 없음"));
     if (h) last.append(el("small",displayTime(h.at)+" · "+modeName(h.mode)));
     const production=el("td",t.production.status);
@@ -62,17 +62,29 @@ function edit(t) {
   f.active.checked=!!t.active; $("formTitle").textContent="대회 수정"; $("save").textContent="저장"; $("reset").hidden=false;
   details(t);
 }
+function courseTable(box, rows) {
+  if (!rows.length) return;
+  const wrap=el("div"), table=el("table"), head=el("tr");
+  wrap.className="scroll"; wrap.tabIndex=0;
+  for (const name of ["코스","대회일","접수 시작","접수 마감","참가비"]) head.append(el("th",name));
+  table.append(head);
+  for (const r of rows) {
+    const tr=el("tr");
+    for (const value of [r.course,r.race || [r.event_start,r.event_end].filter(Boolean).join(" ~ "),r.start,r.close,r.fee == null ? null : r.fee.toLocaleString("ko-KR")+"원"]) {
+      tr.append(el("td",value?.includes("T") ? displayTime(value) : value || "미확인"));
+    }
+    table.append(tr);
+  }
+  wrap.append(table); box.append(wrap);
+}
 function batchDetails(box, batch) {
   box.append(el("h3","운영 배치"), el("p",[batch.status, batch.reason, batch.at && displayTime(batch.at)+" KST"].filter(Boolean).join(" · ")));
-  const time = v => v && v.includes("T") ? displayTime(v) : (v || "미확인");
   for (const [heading, rows] of [["이번 관측",batch.observed],["마지막 확정값",batch.confirmed]]) {
     box.append(el("h4",heading + (rows === batch.confirmed && batch.edition ? " · "+batch.edition : "")));
     if (!rows?.length) box.append(el("p","자료 없음"));
+    courseTable(box,rows || []);
     for (const r of rows || []) {
-      const item=el("article");
-      const day=r.race ? time(r.race) : [r.event_start,r.event_end].filter(Boolean).join(" ~ ") || "미확인";
-      item.append(el("strong",r.course),el("p","대회일 "+day+" · 참가비 "+(r.fee == null ? "미확인" : r.fee.toLocaleString("ko-KR")+"원")),
-        el("p","접수 "+time(r.start)+" ~ "+time(r.close)));
+      const item=el("article",r.course);
       if (r.general_close) item.append(el("p","전체 마감 안내 "+r.general_close+" (연도 미확인)"));
       const sources = new Map();
       const names = {...fields, course:"코스",edition:"회차",event_start:"행사 시작",event_end:"행사 종료",start_text:"접수 안내",general_close_text:"전체 마감"};
@@ -86,7 +98,18 @@ function batchDetails(box, batch) {
 function details(t) {
   const box=$("details"); box.replaceChildren(); box.className="";
   if(!t) return;
-  box.className="panel"; box.append(el("h2",t.name),link("대회요강",t.guide)," · ",link("공지사항",t.notice),el("h3","웹 수동 수집 일정"));
+  box.className="panel";
+  const manual=t.history.find(h=>h.mode==="manual");
+  const batch=t.production;
+  const latest=Math.max(manual?.edition || 0,batch.edition || 0);
+  const rows=manual?.edition===latest ? Object.entries(manual.values).map(([course,v])=>({course,...v})) : [];
+  const dates=[...rows,...(batch.edition===latest ? batch.confirmed || [] : [])].map(r=>(r.race || r.event_start || "").slice(0,10)).filter(Boolean);
+  box.append(el("h2",t.name),el("p",(latest ? "회차 "+latest : "회차 미확인")+" · 대회일 "+([...new Set(dates)].join(", ") || "미확인")),link("대회 요강 URL",t.guide)," · ",link("대회 공지 URL",t.notice));
+  if (manual) {
+    box.append(el("h3","수동 확인 · 마지막 확정값"),el("p","회차 "+manual.edition+" · "+displayTime(manual.at)+" KST"));
+    courseTable(box,Object.entries(manual.values).map(([course,v])=>({course,...v})));
+  }
+  box.append(el("h3","기존 웹 수집 일정"));
   if(!t.schedules.length) box.append(el("p","저장된 일정이 없습니다."));
   for(const s of t.schedules) {
     const item=el("article"); item.append(el("strong","제"+s.edition+"회 · "+s.course+" · "+modeName(s.mode)),
@@ -95,6 +118,11 @@ function details(t) {
   box.append(el("h3","웹 수동 검증 이력 및 알림 후보"));
   if(!t.history.length) box.append(el("p","검증 이력이 없습니다."));
   for(const h of t.history) {
+    if(h.mode==="manual"){
+      box.append(el("h4","수동 확인 · "+displayTime(h.at)));
+      observation(box,h);
+      continue;
+    }
     const item=el("article"); item.append(el("strong",labels[h.status]+" · "+modeName(h.mode)),el("small",displayTime(h.at)));
     if(h.error) item.append(el("p",h.error));
     if(h.status==="empty") item.append(el("p","원문에 등록된 대회가 없습니다."));
@@ -133,21 +161,55 @@ $("editor").onsubmit=async e=>{
       r=await api("/api/targets",{...draft,confirmation:change.token});
       if(r.change) throw Error("주소 변경을 다시 확인하세요.");
     }
-    await reload(); edit(targets.find(t=>t.id===r.result)); $("message").textContent="저장했습니다.";
+    if (draft.id !== r.result) HTMLFormElement.prototype.reset.call($("editor"));
+    await reload(); $("message").textContent="저장했습니다.";
   } catch(e) {$("message").textContent=e.message;}
 };
+let previewToken=null;
+function observation(box,r) {
+  const item=el("article");
+  item.append(el("strong",r.name+" · "+r.status),el("small",displayTime(r.at)+" KST"),link("대회 요강",r.source));
+  if(r.observed?.length){item.append(el("h4","이번 관측 · 회차 "+(r.edition || "미확인")));courseTable(item,r.observed);}
+  for(const issue of r.issues) item.append(el("p",issue));
+  for(const c of r.changes) {
+    item.append(el("p",c.course+" · "+(fields[c.field] || c.field)+" · "+candidateValue(c.field,c.before)+" → "+candidateValue(c.field,c.after)),link("확인 원문",c.source),el("small",displayTime(c.at)+" KST"));
+  }
+  box.append(item);
+}
+function clearPreview(){
+  previewToken=null;busy=false;$("preview").hidden=true;$("confirmPreview").disabled=true;render();
+}
+function cancelPreview(){
+  const token=previewToken;
+  clearPreview();
+  if(token) api("/api/cancel",{token}).catch(()=>{});
+  $("message").textContent="미리보기를 취소했습니다.";
+}
+$("cancelPreview").onclick=cancelPreview;
 $("refresh").onclick=async ()=>{
   if(busy||!checked.size)return;
-  const ids=[...checked],live=$("live").checked;
-  busy=true;$("live").checked=false;render();$("message").textContent="갱신 중…";
+  const token=crypto.randomUUID(); previewToken=token;busy=true;render();
+  $("preview").hidden=false;$("observations").replaceChildren();$("message").textContent="조회 중…";
   try {
-    const r=await api("/api/refresh",{ids,live,token:crypto.randomUUID()});
-    await reload(); edit(targets.find(t=>t.id===ids[0])); $("message").textContent=r.result+"개 대회 검증 완료";
-  } catch(e){$("message").textContent=e.message;}
-  finally{busy=false;render();}
+    const {result}=await api("/api/refresh",{ids:[...checked],token});
+    if(previewToken!==token)return;
+    for(const r of result) observation($("observations"),r);
+    $("confirmPreview").disabled=!result.some(r=>r.changes.length);
+    $("message").textContent=result.length+"개 대회 조회 완료";
+  } catch(e){if(previewToken===token){clearPreview();$("message").textContent=e.message;}}
+};
+$("confirmPreview").onclick=async ()=>{
+  const token=previewToken;if(!token)return;
+  $("confirmPreview").disabled=true;$("cancelPreview").disabled=true;
+  try {
+    const {result}=await api("/api/confirm",{token}); clearPreview();await reload();
+    $("message").textContent=result+"개 대회 수동 확인 저장";
+  } catch(e){clearPreview();$("message").textContent=e.message;}
+  finally{$("cancelPreview").disabled=false;}
 };
 function tab() {
   const page=["#dashboard","#reviews"].includes(location.hash)?location.hash:"#manage";
+  if(page!=="#manage" && previewToken && !$("cancelPreview").disabled) cancelPreview();
   $("manage").hidden=page!=="#manage"; $("placeholder").hidden=page==="#manage";
   for(const a of document.querySelectorAll("nav a")){
     if(a.hash===page){a.setAttribute("aria-current","page");$("placeholder").firstElementChild.textContent=a.textContent;}
