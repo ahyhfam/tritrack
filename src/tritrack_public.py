@@ -6,7 +6,7 @@ import re
 from urllib.error import HTTPError
 from urllib.parse import urljoin
 
-from .race_fields import fill, gaps, scoped_fields
+from .race_fields import fill, gaps, listed_fields, scoped_fields
 from .cherry_source import DATE, KST, LIST, Page, timestamp, detail_number
 from .tritrack_sources import GuidePage, Pending, FIXTURE, SOURCES, read_public, snapshot
 
@@ -227,6 +227,8 @@ def public_snapshot(name, live, read=read_public):
         if plan.kind in ("festival", "product"):
             guide_text, notice_text = (sources.optional(url).text for url in (guide, notice))
             primary_edition, primary_rows = labelled_primary(name, guide_text, notice_text)
+            if primary_rows:
+                listed_fields(primary_edition, name, sources.optional(notice), primary_rows, notice, overrides)
         if primary_rows and not gaps(primary_edition, primary_rows):
             edition, rows, reason = primary_edition, primary_rows, ""
         elif plan.kind == "festival":
@@ -264,6 +266,8 @@ def public_snapshot(name, live, read=read_public):
                 for (course, field), value in primary_values.items():
                     if rows[course].get(field) is None:
                         rows[course][field] = value
+                official_name = "양평이봉주마라톤" if plan.layout == "양평마라톤" else name
+                listed_fields(edition, official_name, sources.optional(notice), rows, notice, overrides)
             missing = gaps(edition, rows)
             if plan.kind == "host" and missing:
                 edition, reason = seoul_host(sources, guide, notice, edition, rows, reason, overrides, name, plan.urls[0])

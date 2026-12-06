@@ -86,3 +86,29 @@ def fill(edition, rows, candidates, url, overrides):
             overrides[course, key] = url
         elif value == "미공개":
             row.setdefault("field_status", {})[key] = "미공개"
+
+
+def listed_fields(edition, name, listing, rows, url, overrides):
+    """Use only a complete, edition- and course-specific statement on the registered list."""
+    from urllib.parse import urljoin, urlsplit
+
+    if not edition:
+        return
+    identity = rf"(?:제\s*{edition}\s*회\s*|{edition}\s+){re.escape(name)}(?:대회)?"
+    from .cherry_source import DATE
+
+    candidates = {}
+    for href, title in listing.links:
+        location = urlsplit(urljoin(url, href))
+        if (location.scheme, location.netloc, location.path) != (urlsplit(url).scheme, urlsplit(url).netloc, urlsplit(url).path):
+            continue
+        pattern = (identity + r"\s+(.+?)\s+(?:참가비\s*[:：]?\s*(?:무료|[\d,]+원)"
+                   + r"|접수\s*(?:시작|마감)\s*[:：]?\s*(?:" + DATE + r"|선착순 마감))")
+        match = re.fullmatch(pattern, title.strip())
+        if not match or match[1] not in rows:
+            continue
+        for key, value in scoped_fields(title, {match[1]: rows[match[1]]}).items():
+            candidates.setdefault(key, set()).add(value)
+    for key, values in candidates.items():
+        if len(values) == 1:
+            fill(edition, rows, {key: values.pop()}, url, overrides)

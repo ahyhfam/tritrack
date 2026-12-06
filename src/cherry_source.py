@@ -131,13 +131,16 @@ def collect(load, notice_terms="접수|참가비", gaps_only=False, overrides=No
         return None, {}, {}
     edition, rows = guide
     issues = {c: [] for c in COURSES}
+    listing = Page(load(LIST))
+    if gaps_only and overrides is not None:
+        from .race_fields import listed_fields
+        listed_fields(edition, "경주벚꽃마라톤", listing, rows, LIST, overrides)
     for c, row in rows.items():
         missing = [k for k, v in row.items() if v is None or v == ""]
         if missing or edition is None:
             issues[c].append((GUIDE, "필수 값 누락 또는 형식 오류: " + ", ".join(missing or ["edition"])))
         elif not row["start"] <= row["close"] <= row["race"]:
             issues[c].append((GUIDE, "접수·대회 일시 순서 오류"))
-    listing = Page(load(LIST))
     count = re.search(r"총\s*([0-9,]+)\s*건", listing.text)
     has_detail = any(detail_number(urljoin(LIST, href)) for href, _ in listing.links)
     if "공지사항" not in listing.text or (not has_detail and (not count or count[1] != "0")):
