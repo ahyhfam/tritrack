@@ -131,7 +131,12 @@ def record_checks(db, target, checks):
                    [(target, item["url"], item["at"], item.get("comparison", item["status"])) for item in checks])
 
 
-def batch(db, live, collector=public_snapshot, now=None, channel=None, targets=None):
+def batch(db, live, collector=public_snapshot, now=None, channel=None, targets=None, reader=None):
+    from contextlib import nullcontext
+    from .race_enrollment import Schedule
+    from .public_http import PublicReader
+    from .tritrack_public import generic_snapshot
+    scheduled = isinstance(targets, Schedule)
     run = current_run.get()
     run_id = run.id if run else str(uuid4())
     at = (now or datetime.now(KST)).astimezone(KST).isoformat()
@@ -148,39 +153,64 @@ def batch(db, live, collector=public_snapshot, now=None, channel=None, targets=N
         if run:
             run.slot += 1
         adapter = PAIRS.get((guide, notice))
-        if not active or not adapter:
+        if not active or (not adapter and not scheduled):
             with db:
                 db.execute("UPDATE targets SET status=?,reason=? WHERE id=?",
                            ("비활성" if not active else "미지원", "수집 대상 제외", target))
             if run:
                 run.target("skipped", "inactive" if not active else "unsupported")
             continue
+        version = [(target, targets.revisions[target])] if scheduled else []
+        def guard():
+            return targets.guard(version) if scheduled else nullcontext(True)
         stage = "수집"
         try:
             try:
-                edition, rows, reason, *checks = collector(adapter, live)
+                if scheduled and adapter and adapter != name:
+                    raise Pending("등록 대회와 공식 원본 불일치")
+                if scheduled and not adapter:
+                    if not live and reader is None:
+                        raise Pending("격리 원본 없음")
+                    result = generic_snapshot(name, (guide,notice), reader or PublicReader())
+                elif scheduled and live and collector is public_snapshot:
+                    result = collector(adapter, live, read=reader or PublicReader())
+                else:
+                    result = collector(adapter, live)
+                edition, rows, reason, *checks = result
             except Pending as exc:
                 edition, rows, reason, checks = None, {}, str(exc), [getattr(exc, "source_results", [])]
-            with db:
+            with guard() as valid, db:
+                if not valid:
+                    continue
                 db.execute("DELETE FROM faults WHERE target=? AND stage=?", (target, stage))
-            stage = "저장"
-            with db:
+                stage = "저장"
+                before = db.execute("SELECT COALESCE(MAX(rowid),0) FROM previews").fetchone()[0]
                 # 261205TT005U_FIX01: 회차 저장과 알림을 같은 트랜잭션으로 처리한다.
                 record_checks(db, target, checks[0] if checks else [])
-                save_edition(db, target, adapter, edition, rows, reason, guide, at, channel)
+                if adapter or not reason:
+                    save_edition(db, target, adapter or name, edition, rows, reason, guide, at, channel)
+                if scheduled and channel:
+                    db.execute("""CREATE TABLE IF NOT EXISTS delivery_versions(
+                        event_id INTEGER,target INTEGER,revision INTEGER,PRIMARY KEY(event_id,target))""")
+                    db.execute("INSERT INTO delivery_versions SELECT rowid,?,? FROM previews WHERE rowid>?",
+                               (target, version[0][1], before))
                 db.execute("UPDATE targets SET status=?,at=?,reason=?,observed=? WHERE id=?",
                            ("확인 필요" if reason else "성공", at, reason or ("" if rows else "0건"), encode(rows), target))
                 db.execute("DELETE FROM faults WHERE target=? AND stage=?", (target, stage))
             if run:
                 run.target("review" if reason else "success", "review" if reason else ("data" if rows else "empty"))
-        except (OSError, HTTPException, ValueError, sqlite3.Error) as exc:
+        except Exception as exc:
+            if not scheduled and not isinstance(exc, (OSError, HTTPException, ValueError, sqlite3.Error)):
+                raise
             kind = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
-            with db:
+            with guard() as valid, db:
+                if not valid:
+                    continue
                 record_checks(db, target, getattr(exc, "source_results", []))
                 fresh = db.execute("INSERT OR IGNORE INTO faults VALUES(?,?,?)", (target, stage, kind)).rowcount
                 if fresh:
                     db.execute("INSERT INTO pending_errors VALUES(?)",
-                               (encode(dict(approved_channel=channel, 대상=target, 대회=adapter, 단계=stage, 유형=kind, 실행ID=run_id, 발생시각=at)),))
+                               (encode(dict(approved_channel=channel, 대상=target, 대회=adapter or name, registry_revision=version[0][1] if scheduled else None, 단계=stage, 유형=kind, 실행ID=run_id, 발생시각=at)),))
                 db.execute("UPDATE targets SET status='실패',at=?,reason=? WHERE id=?", (at, kind, target))
             if run:
                 run.target("failed", "storage" if stage == "저장" else "collection")
@@ -192,7 +222,14 @@ def batch(db, live, collector=public_snapshot, now=None, channel=None, targets=N
                 origin = fault.pop("approved_channel", None)
                 groups.setdefault(origin, []).append(fault)
             for origin, faults in groups.items():
+                versions = [(f["대상"], rev) for f in faults if (rev := f.pop("registry_revision", None)) is not None]
                 preview(db, "[테스트] 배치 오류", origin, 실행ID=run_id, 발생시각=at, 실패=faults)
+                if versions and origin:
+                    event = db.execute("SELECT MAX(rowid) FROM previews").fetchone()[0]
+                    db.execute("""CREATE TABLE IF NOT EXISTS delivery_versions(
+                        event_id INTEGER,target INTEGER,revision INTEGER,PRIMARY KEY(event_id,target))""")
+                    db.executemany("INSERT INTO delivery_versions VALUES(?,?,?)",
+                                   [(event,i,r) for i,r in versions])
             db.execute("DELETE FROM pending_errors")
         db.execute("UPDATE settings SET running=0")
 
@@ -242,7 +279,7 @@ def main(argv=None, collector=public_snapshot, transport=None):
                          help="현재 빌드의 직접 원인 클래스명(쉼표 구분)")
     # 261206TT004U_FIX01: Jenkins가 실행 유형과 독립적으로 비공개 결과 파일을 요청할 수 있게 한다.
     parser.add_argument("--report-file", type=Path, metavar="LATEST_RESULT_JSON")
-    parser.add_argument("--registry-db", type=Path, help="검증된 예약 대상의 웹 DB")
+    parser.add_argument("--registry-db", type=Path, help="활성 등록 스냅샷의 웹 DB")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--show", action="store_true")
     action.add_argument("--import-targets", type=Path)
@@ -308,7 +345,10 @@ def main(argv=None, collector=public_snapshot, transport=None):
                 if args.send_slack is not None:
                     from .tritrack_slack import slack
                     run.stage = "delivery"
-                    deliver(db, args.send_slack, token, transport or slack)
+                    if args.registry_db:
+                        deliver(db, args.send_slack, token, transport or slack, schedule=targets)
+                    else:
+                        deliver(db, args.send_slack, token, transport or slack)
             # 261206TT004U_FIX01: 명시적 파일 출력은 배치 잠금 안에서 완료하고 콘솔 출력을 생략한다.
             if args.report_file and run.delivery_failed:
                 raise RuntimeError("발송 미완료로 이전 보고서를 유지합니다.")

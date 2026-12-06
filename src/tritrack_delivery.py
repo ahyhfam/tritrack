@@ -1,4 +1,5 @@
 """Transactional delivery state for dedicated manual live batches."""
+from contextlib import nullcontext
 from datetime import datetime
 import json
 import os
@@ -34,27 +35,41 @@ def credentials(channel):
     return token
 
 
-def deliver(db, channel, token, transport):
+def deliver(db, channel, token, transport, schedule=None):
     """Caller holds the batch lock. Commit uncertainty before crossing the network."""
     if db.execute("PRAGMA application_id").fetchone()[0] != PRODUCTION_ID:
         raise ValueError("실수집 전용 DB를 지정하세요.")
     pending = db.execute("""SELECT event_id,message FROM deliveries
         JOIN previews ON previews.rowid=event_id WHERE outcome='pending' AND channel=? ORDER BY event_id""", (channel,)).fetchall()
     for event_id, message in pending:
-        with db:
-            claimed = db.execute("""UPDATE deliveries SET outcome='unknown',channel=?,attempted_at=?
-                WHERE event_id=? AND outcome='pending'""",
-                (channel, datetime.now(KST).isoformat(), event_id)).rowcount
-        if not claimed:
+        versions = []
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='delivery_versions'").fetchone():
+            versions = db.execute("SELECT target,revision FROM delivery_versions WHERE event_id=?", (event_id,)).fetchall()
+        if versions and schedule is None:
             continue
-        try:
-            result = transport(channel, json.loads(message), token)
-        except Exception:
-            result = "unknown"
-        run = current_run.get()
-        if run and result != "success":
-            run.delivery_failed = True
-            run.emit("delivery_error", outcome="failed" if result == "failed" else "unknown")
-        if result in ("success", "failed"):
+        payload = json.loads(message)
+        with schedule.guard(versions) if versions else nullcontext(set()) as valid:
+            if versions and "실패" in payload:
+                payload["실패"] = [fault for fault in payload["실패"] if fault["대상"] in valid]
+            legacy_target = schedule is not None and not versions and ("대상" in payload or "실패" in payload)
+            if legacy_target or versions and not valid:
+                with db:
+                    db.execute("UPDATE deliveries SET outcome='archived' WHERE event_id=?", (event_id,))
+                continue
             with db:
-                db.execute("UPDATE deliveries SET outcome=? WHERE event_id=?", (result, event_id))
+                claimed = db.execute("""UPDATE deliveries SET outcome='unknown',channel=?,attempted_at=?
+                    WHERE event_id=? AND outcome='pending'""",
+                    (channel, datetime.now(KST).isoformat(), event_id)).rowcount
+            if not claimed:
+                continue
+            try:
+                result = transport(channel, payload, token)
+            except Exception:
+                result = "unknown"
+            run = current_run.get()
+            if run and result != "success":
+                run.delivery_failed = True
+                run.emit("delivery_error", outcome="failed" if result == "failed" else "unknown")
+            if result in ("success", "failed"):
+                with db:
+                    db.execute("UPDATE deliveries SET outcome=? WHERE event_id=?", (result, event_id))

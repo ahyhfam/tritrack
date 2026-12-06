@@ -54,7 +54,7 @@ def test_matching_failure_and_committed_refresh(stores):
     assert "private-secret" not in json.dumps(row)
     for field in ("guide", "notice"):
         assert snapshot(path, [dict(targets[0], **{field:"https://example.org/"})])[first]["status"] == "등록 정보 변경"
-    assert snapshot(path, [dict(targets[0], active=False)])[first]["status"] == "비활성"
+    assert snapshot(path, [dict(targets[0], active=False)])[first]["status"] == snapshot(path, [targets[0]])[first]["status"]
     assert snapshot(path, [dict(targets[0], id=999)])[999]["status"] == "미수집"
 
 

@@ -17,6 +17,10 @@ from src.tritrack import batch, setup
 from src.tritrack_public import public_snapshot
 
 
+from unittest.mock import patch
+
+
+@patch("src.race_manager.resolve_public", lambda url: None)
 def main():
     with TemporaryDirectory() as temp, sync_playwright() as automation:
         root=Path(temp)
@@ -48,10 +52,9 @@ def main():
                 page.locator("#save").click()
                 new_pick=page.get_by_role("checkbox",name=new_name+" 선택")
                 expect(new_pick).to_be_enabled()
-                expect(page.locator("#rows")).to_contain_text("예약 검증 대기")
                 expect(page.locator("#rows")).to_contain_text("예약 배치 대상")
                 page.get_by_role("link",name=new_name,exact=True).click()
-                expect(page.locator("#details")).to_contain_text("예약 검증 대기")
+                expect(page.locator("#details")).to_contain_text("예약 배치 대상")
                 expect(page.locator("#details")).to_contain_text("수동 검증 지원")
                 new_pick.check()
                 page.locator("#refresh").click()
@@ -107,6 +110,19 @@ def main():
                 page.locator("#save").click()
                 expect(fields.first).to_have_value("")
                 page.get_by_role("link",name="새 대회",exact=True).click()
+                expect(page.locator("#details")).to_contain_text("예약 배치 대상")
+                expect(page.locator("#details")).to_contain_text("미수집")
+                from .test_race_enrollment import GUIDE_TEXT, NOTICE_TEXT
+                from src.race_enrollment import eligible
+                pages = {"https://example.invalid/g": GUIDE_TEXT.replace("합성 대회","새 대회"),
+                         "https://example.invalid/n": NOTICE_TEXT.replace("합성 대회","새 대회")}
+                with closing(sqlite3.connect(batch_path)) as db:
+                    batch(db,False,targets=eligible(manager.path,db),reader=pages.__getitem__)
+                page.reload()
+                target_row = page.locator("#rows tr").filter(has=page.get_by_role("link",name="새 대회",exact=True))
+                expect(target_row).to_contain_text("최근 수집 성공")
+                page.get_by_role("link",name="새 대회",exact=True).click()
+                expect(page.locator("#details")).to_contain_text("30,000")
                 fields.first.fill("수정한 대회")
                 page.locator("#save").click()
                 expect(page.get_by_role("link",name="수정한 대회")).to_be_visible()

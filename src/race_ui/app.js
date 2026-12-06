@@ -37,8 +37,7 @@ function controls() {
 }
 function enrollment(t) {
   const e=t.enrollment;
-  return ["예약 "+e.state,e.reason,e.checked && "최근 검증 "+displayTime(e.checked),
-    e.due && "재시도 "+displayTime(e.due)].filter(Boolean).join(" · ");
+  return ["예약 "+e.state,e.reason].filter(Boolean).join(" · ");
 }
 function render() {
   $("rows").replaceChildren(); $("empty").hidden=!!targets.length; $("count").textContent=targets.length;
@@ -67,7 +66,8 @@ function render() {
     last.textContent=!t.active?"비활성 · 선택 불가":!t.supported?"수집 미지원":h?(labels[h.status] || h.status):"검증 전";
     if (!t.supported) last.append(el("small","연결된 수집기 없음"));
     if (h) last.append(el("small",displayTime(h.at)+" · "+modeName(h.mode)));
-    const production=el("td",t.production.status);
+    const production=el("td","최근 수집 "+t.production.status);
+    production.append(el("small",t.confirmed.edition ? "마지막 확정 "+t.confirmed.edition+"회차" : "마지막 확정값 없음"));
     production.prepend(el("small",enrollment(t)));
     production.append(el("small",[t.production.at && displayTime(t.production.at), t.production.reason].filter(Boolean).join(" · ")));
     row.append(first,title,el("td",t.active?"활성":"비활성"),last,production); $("rows").append(row);
@@ -77,7 +77,7 @@ function render() {
 function edit(t) {
   current=t.id; const f=$("editor").elements;
   for(const k of ["name","guide","notice"]) f[k].value=t[k];
-  f.active.checked=!!t.active; $("formTitle").textContent="대회 수정"; $("save").textContent="저장"; $("reset").hidden=false;
+  f.active.checked=!!t.active; $("formTitle").textContent="대회 수정"; $("save").textContent="저장"; $("reset").hidden=false;$("remove").hidden=false;
   details(t);
 }
 function courseTable(box, rows) {
@@ -174,7 +174,16 @@ function details(t) {
   batchDetails(box,t.production);
 }
 async function reload() { targets=await api("/api/targets"); render(); }
-$("editor").onreset=()=>{current=null;$("formTitle").textContent="대회 등록";$("save").textContent="등록";$("reset").hidden=true;details(null);};
+$("remove").onclick=async ()=>{
+  if(!current || busy || !window.confirm("대회를 등록 목록에서 삭제할까요?")) return;
+  try {
+    await api("/api/delete",{id:current});
+    checked.delete(current);
+    HTMLFormElement.prototype.reset.call($("editor"));
+    await reload();
+  } catch(e){$("message").textContent=e.message;}
+};
+$("editor").onreset=()=>{current=null;$("formTitle").textContent="대회 등록";$("save").textContent="등록";$("reset").hidden=true;$("remove").hidden=true;details(null);};
 $("editor").onsubmit=async e=>{
   e.preventDefault();const f=e.target.elements;
   try {
@@ -184,8 +193,8 @@ $("editor").onsubmit=async e=>{
     if(r.change){
       const change=r.change, dialog=$("confirmSource");
       $("promptText").textContent=change.domain_changed
-        ? "대회 주소가 다른 도메인으로 바뀌었어요. 기존 대회와 수집 이력은 그대로 두고, 변경한 주소를 새 대회로 등록할까요?"
-        : "같은 수집 원본인지 확인할 수 없습니다. 변경한 주소를 새 대회로 등록할까요?";
+        ? "대회 주소가 다른 도메인으로 바뀌었어요. 기존 대회의 수집 주소를 변경할까요?"
+        : "같은 수집 원본인지 확인할 수 없습니다. 기존 대회의 수집 주소를 변경할까요?";
       $("addresses").textContent=["요강","공지"].map((label,i)=>
         label+" 기존: "+change.previous[i]+"\n"+label+" 변경: "+change.proposed[i]).join("\n");
       dialog.returnValue="cancel";

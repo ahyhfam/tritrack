@@ -11,6 +11,7 @@ from uuid import UUID
 
 from .cherry import FIXTURE, fixture_reader, store
 from .cherry_source import GUIDE, KST, LIST, collect, fetch
+from .public_http import resolve_public, validate
 from .tritrack import PAIRS
 
 
@@ -25,12 +26,10 @@ class SourceChange(Exception):
                                               for a, b in zip(previous, proposed))}
 
 
+
 def official_url(value):
     value = value.strip()
-    url = urlsplit(value)
-    if (url.scheme not in ("https", "http") or not url.hostname or url.username or url.password
-            or url.fragment or any(c.isspace() for c in value)):
-        raise ValueError("공식 HTTP(S) 주소를 입력하세요.")
+    url = validate(value)
     return url._replace(scheme=url.scheme.lower(), netloc=url.netloc.lower(), path=url.path or "/").geturl()
 
 
@@ -94,9 +93,15 @@ class Manager:
         if not isinstance(name, str) or not name.strip() or type(active) is not bool:
             raise ValueError("대회명과 활성 상태를 확인하세요.")
         proposed = self.source(guide, notice)
+        if active or target is None:
+            for url in dict.fromkeys(proposed):
+                resolve_public(url)
         values = (name.strip(), *proposed, active)
         with self.writer(), closing(self.connect()) as db, db:
-            entries = db.execute("SELECT * FROM targets").fetchall()
+            db.execute("BEGIN IMMEDIATE")
+            if target is not None and db.execute("SELECT 1 FROM enrollment_deleted WHERE target=?", (target,)).fetchone():
+                raise ValueError("삭제된 대회입니다.")
+            entries = db.execute("SELECT * FROM targets WHERE id NOT IN (SELECT target FROM enrollment_deleted)").fetchall()
             if any(r["name"].casefold() == values[0].casefold() for r in entries):
                 original_name = next((r["name"] for r in entries if r["id"] == target), "")
                 if original_name.casefold() != values[0].casefold():
@@ -109,26 +114,39 @@ class Manager:
                 adapter = self.adapters.get(previous)
                 same_hosts = all(urlsplit(a).hostname == urlsplit(b).hostname for a, b in zip(previous, proposed))
                 same = previous == proposed or (same_hosts and adapter is not None and adapter is self.adapters.get(proposed))
-                # 261205TT004C_FIX01: 정확한 변경안을 확인한 경우에만 새 ID를 만들고 기존 행은 보존한다.
                 if not same:
+                    if not active:
+                        for url in dict.fromkeys(proposed):
+                            resolve_public(url)
                     payload = json.dumps([target, previous, values]).encode()
                     token = hmac.digest(self.confirm_key, payload, "sha256").hex()
                     if not isinstance(confirmation, str) or not hmac.compare_digest(confirmation, token):
                         raise SourceChange(previous, proposed, token)
                 elif confirmation is not None:
                     raise ValueError("변경안을 다시 확인하세요.")
-                else:
-                    if any(r["id"] != target and self.source(r["guide"], r["notice"]) == proposed for r in entries):
-                        raise ValueError("이미 등록된 수집 원본입니다.")
-                    db.execute("UPDATE targets SET name=?,guide=?,notice=?,active=? WHERE id=?", (*values,target))
-                    return target
-            if any(self.source(r["guide"], r["notice"]) == proposed for r in entries):
+                if db.execute("SELECT 1 FROM targets WHERE id!=? AND guide=? AND notice=?", (target,*proposed)).fetchone():
+                    raise ValueError("이미 등록된 수집 원본입니다.")
+                db.execute("UPDATE targets SET name=?,guide=?,notice=?,active=? WHERE id=?", (*values,target))
+                return target
+            if any((r["guide"], r["notice"]) == proposed for r in entries):
                 raise ValueError("이미 등록된 수집 원본입니다.")
-            if target is not None:
-                db.execute("INSERT OR IGNORE INTO enrollment_replaced VALUES(?)",(target,))
-                db.execute("""UPDATE enrollment SET revision=revision+1,state='확인 필요',reason='새 원본으로 변경',
-                              due=NULL WHERE target=?""",(target,))
-            return db.execute("INSERT INTO targets(name,guide,notice,active) VALUES(?,?,?,?)", values).lastrowid
+            deleted = db.execute("""SELECT id FROM targets JOIN enrollment_deleted ON target=id
+                WHERE guide=? AND notice=?""", proposed).fetchone()
+            if deleted:
+                new_id = deleted[0]
+                db.execute("DELETE FROM enrollment_deleted WHERE target=?", (new_id,))
+                db.execute("UPDATE targets SET name=?,active=? WHERE id=?", (values[0],active,new_id))
+                return new_id
+            new_id = db.execute("SELECT COALESCE(MAX(target),0)+1 FROM enrollment").fetchone()[0]
+            db.execute("INSERT INTO targets(id,name,guide,notice,active) VALUES(?,?,?,?,?)", (new_id,*values))
+            return new_id
+
+    def delete(self, target):
+        with self.writer(), closing(self.connect()) as db, db:
+            if not db.execute("UPDATE targets SET active=0 WHERE id=?", (target,)).rowcount:
+                raise ValueError("등록된 대회가 아닙니다.")
+            db.execute("INSERT OR IGNORE INTO enrollment_deleted VALUES(?)", (target,))
+            db.execute("UPDATE enrollment SET revision=revision+1 WHERE target=?", (target,))
 
     def refresh(self, ids, token, live=False):
         if not isinstance(ids, list) or not ids or any(type(i) is not int for i in ids):
@@ -173,22 +191,19 @@ class Manager:
     def view(self):
         with closing(self.connect()) as db:
             db.execute("BEGIN")
-            targets = [dict(r) for r in db.execute("SELECT * FROM targets ORDER BY id")]
+            targets = [dict(r) for r in db.execute("SELECT * FROM targets WHERE id NOT IN (SELECT target FROM enrollment_deleted) ORDER BY id")]
             has_races = db.execute("SELECT 1 FROM sqlite_master WHERE name='races'").fetchone()
             for row in targets:
                 i = row["id"]
-                from .race_enrollment import RULE, PENDING
-                enrollment = dict(db.execute("SELECT state,reason,checked,due,rule FROM enrollment WHERE target=?", (i,)).fetchone())
-                if enrollment.pop("rule") != RULE:
-                    enrollment.update(state=PENDING,reason="등록 또는 수집 규칙 검증 대기",due=None)
-                if enrollment["state"] == PENDING and not enrollment["reason"]:
-                    enrollment["reason"] = "등록 또는 수집 규칙 검증 대기"
-                if db.execute("SELECT 1 FROM enrollment_replaced WHERE target=?", (i,)).fetchone():
-                    enrollment.update(state="확인 필요",reason="새 원본으로 변경",due=None)
-                if not row["active"]:
-                    enrollment.update(state="비활성",reason="등록 비활성",due=None)
-                row["enrollment"] = enrollment
-                row["supported"] = self.source(row["guide"], row["notice"]) in self.supported_pairs
+                archived = db.execute("SELECT 1 FROM enrollment_replaced WHERE target=?", (i,)).fetchone()
+                try:
+                    self.source(row["guide"], row["notice"])
+                    safe = True
+                except ValueError:
+                    safe = False
+                state = "배치 대상" if row["active"] and safe and not archived else "대상 제외"
+                row["enrollment"] = dict(state=state, reason="새 원본으로 변경" if archived else None)
+                row["supported"] = safe and self.source(row["guide"], row["notice"]) in self.supported_pairs
                 row["history"] = [{**json.loads(h["result"]), "at": h["at"], "mode": h["mode"]} for h in
                                   db.execute("SELECT * FROM history WHERE target=? ORDER BY id DESC", (i,))]
                 row["schedules"] = []
