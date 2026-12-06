@@ -56,6 +56,8 @@ class Manager:
                 if old and "UNIQUE(guide,notice)" not in old[0]:
                     db.execute("INSERT INTO targets SELECT id,name,guide,notice,active FROM targets_old")
                     db.execute("DROP TABLE targets_old")
+                from .race_enrollment import install
+                install(db)
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS batches(token TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS history(
@@ -122,6 +124,10 @@ class Manager:
                     return target
             if any(self.source(r["guide"], r["notice"]) == proposed for r in entries):
                 raise ValueError("이미 등록된 수집 원본입니다.")
+            if target is not None:
+                db.execute("INSERT OR IGNORE INTO enrollment_replaced VALUES(?)",(target,))
+                db.execute("""UPDATE enrollment SET revision=revision+1,state='확인 필요',reason='새 원본으로 변경',
+                              due=NULL WHERE target=?""",(target,))
             return db.execute("INSERT INTO targets(name,guide,notice,active) VALUES(?,?,?,?)", values).lastrowid
 
     def refresh(self, ids, token, live=False):
@@ -171,6 +177,17 @@ class Manager:
             has_races = db.execute("SELECT 1 FROM sqlite_master WHERE name='races'").fetchone()
             for row in targets:
                 i = row["id"]
+                from .race_enrollment import RULE, PENDING
+                enrollment = dict(db.execute("SELECT state,reason,checked,due,rule FROM enrollment WHERE target=?", (i,)).fetchone())
+                if enrollment.pop("rule") != RULE:
+                    enrollment.update(state=PENDING,reason="등록 또는 수집 규칙 검증 대기",due=None)
+                if enrollment["state"] == PENDING and not enrollment["reason"]:
+                    enrollment["reason"] = "등록 또는 수집 규칙 검증 대기"
+                if db.execute("SELECT 1 FROM enrollment_replaced WHERE target=?", (i,)).fetchone():
+                    enrollment.update(state="확인 필요",reason="새 원본으로 변경",due=None)
+                if not row["active"]:
+                    enrollment.update(state="비활성",reason="등록 비활성",due=None)
+                row["enrollment"] = enrollment
                 row["supported"] = self.source(row["guide"], row["notice"]) in self.supported_pairs
                 row["history"] = [{**json.loads(h["result"]), "at": h["at"], "mode": h["mode"]} for h in
                                   db.execute("SELECT * FROM history WHERE target=? ORDER BY id DESC", (i,))]

@@ -131,7 +131,7 @@ def record_checks(db, target, checks):
                    [(target, item["url"], item["at"], item.get("comparison", item["status"])) for item in checks])
 
 
-def batch(db, live, collector=public_snapshot, now=None, channel=None):
+def batch(db, live, collector=public_snapshot, now=None, channel=None, targets=None):
     run = current_run.get()
     run_id = run.id if run else str(uuid4())
     at = (now or datetime.now(KST)).astimezone(KST).isoformat()
@@ -142,7 +142,9 @@ def batch(db, live, collector=public_snapshot, now=None, channel=None):
         if previous_run:
             preview(db, "[테스트] 배치 오류", channel if previous_run == channel else None, 상태="이전 배치 중단", 실행ID=run_id, 발생시각=at, 단계="중단 감지", 원인="이전 실행 미완료")
         db.execute("UPDATE settings SET running=?", (channel or 1,))
-    for target, name, active, guide, notice in db.execute("SELECT id,name,active,guide,notice FROM targets ORDER BY id").fetchall():
+    if targets is None:
+        targets = db.execute("SELECT id,name,active,guide,notice FROM targets ORDER BY id").fetchall()
+    for target, name, active, guide, notice in targets:
         if run:
             run.slot += 1
         adapter = PAIRS.get((guide, notice))
@@ -240,10 +242,13 @@ def main(argv=None, collector=public_snapshot, transport=None):
                          help="현재 빌드의 직접 원인 클래스명(쉼표 구분)")
     # 261206TT004U_FIX01: Jenkins가 실행 유형과 독립적으로 비공개 결과 파일을 요청할 수 있게 한다.
     parser.add_argument("--report-file", type=Path, metavar="LATEST_RESULT_JSON")
+    parser.add_argument("--registry-db", type=Path, help="검증된 예약 대상의 웹 DB")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--show", action="store_true")
     action.add_argument("--import-targets", type=Path)
     args = parser.parse_args(argv)
+    if args.registry_db and (not args.production_db or args.show or args.import_targets):
+        parser.error("--registry-db는 운영 수집 전용입니다.")
     if args.jenkins_causes is not None:
         causes = set(args.jenkins_causes.split(","))
         args.trigger = "scheduled" if causes == {"hudson.triggers.TimerTrigger$TimerTriggerCause"} else "manual"
@@ -297,7 +302,9 @@ def main(argv=None, collector=public_snapshot, transport=None):
             if not args.show and imported is None:
                 if run:
                     run.stage = "collection"
-                batch(db, args.live, collector, channel=args.send_slack)
+                from .race_enrollment import eligible
+                targets = eligible(args.registry_db, db) if args.registry_db else None
+                batch(db, args.live, collector, channel=args.send_slack, targets=targets)
                 if args.send_slack is not None:
                     from .tritrack_slack import slack
                     run.stage = "delivery"

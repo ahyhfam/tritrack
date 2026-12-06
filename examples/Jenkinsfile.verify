@@ -1,0 +1,18 @@
+// Separate minute job. Set the agent and the three paths to the existing deployment.
+pipeline {
+    agent { label 'tritrack-macos-arm64' }
+    options { disableConcurrentBuilds(); skipDefaultCheckout() }
+    triggers { cron('* * * * *') }
+    stages {
+        stage('등록 원본 검증') {
+            steps {
+                sh '''
+                    set -eu
+                    cd "$DEPLOYED_RELEASE"
+                    test "$(git rev-parse HEAD)" = "$APPROVED_DEPLOYED_SHA"
+                    "$BATCH_PYTHON" -m src.race_enrollment --registry-db "$REGISTRY_DB"
+                '''
+            }
+        }
+    }
+}

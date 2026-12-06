@@ -35,6 +35,11 @@ function controls() {
   $("refresh").disabled=busy || !checked.size;
   $("save").disabled=busy;
 }
+function enrollment(t) {
+  const e=t.enrollment;
+  return ["예약 "+e.state,e.reason,e.checked && "최근 검증 "+displayTime(e.checked),
+    e.due && "재시도 "+displayTime(e.due)].filter(Boolean).join(" · ");
+}
 function render() {
   $("rows").replaceChildren(); $("empty").hidden=!!targets.length; $("count").textContent=targets.length;
   for (const t of targets) {
@@ -63,6 +68,7 @@ function render() {
     if (!t.supported) last.append(el("small","연결된 수집기 없음"));
     if (h) last.append(el("small",displayTime(h.at)+" · "+modeName(h.mode)));
     const production=el("td",t.production.status);
+    production.prepend(el("small",enrollment(t)));
     production.append(el("small",[t.production.at && displayTime(t.production.at), t.production.reason].filter(Boolean).join(" · ")));
     row.append(first,title,el("td",t.active?"활성":"비활성"),last,production); $("rows").append(row);
   }
@@ -115,7 +121,7 @@ function details(t) {
   const records=Object.entries(rows);
   const representative=records.map(([,r])=>r.race).find(Boolean) ||
     records.map(([,r])=>r.event_start).find(Boolean);
-  box.append(el("h2",t.name));
+  box.append(el("h2",t.name),el("p",enrollment(t)),el("p",t.supported?"수동 검증 지원":"수동 검증 미지원"));
   const summary=el("p",(edition ? "회차 "+edition : "회차 미확인")+" · 대회일 ");
   if(representative?.conflict) summary.append("기준값 충돌");
   else if(representative){

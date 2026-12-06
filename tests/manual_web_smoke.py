@@ -9,6 +9,7 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from src.race_enrollment import migrate
 from src.race_manager import Manager
 from src.race_plans import SOURCES
 from src.race_web import handler
@@ -29,6 +30,7 @@ def main():
             batch(db,False)
             with db:
                 db.execute("DELETE FROM editions WHERE target=1")
+        migrate(manager.path,batch_path)
         def collect(name,live):
             return public_snapshot(name,False)
         with ThreadingHTTPServer(("127.0.0.1",0),handler(manager,batch_path,collect)) as server:
@@ -46,6 +48,11 @@ def main():
                 page.locator("#save").click()
                 new_pick=page.get_by_role("checkbox",name=new_name+" 선택")
                 expect(new_pick).to_be_enabled()
+                expect(page.locator("#rows")).to_contain_text("예약 검증 대기")
+                expect(page.locator("#rows")).to_contain_text("예약 배치 대상")
+                page.get_by_role("link",name=new_name,exact=True).click()
+                expect(page.locator("#details")).to_contain_text("예약 검증 대기")
+                expect(page.locator("#details")).to_contain_text("수동 검증 지원")
                 new_pick.check()
                 page.locator("#refresh").click()
                 expect(page.locator("#observations")).to_contain_text("기존값 없음")
