@@ -11,6 +11,7 @@ from uuid import UUID
 
 from .cherry import FIXTURE, fixture_reader, store
 from .cherry_source import GUIDE, KST, LIST, collect, fetch
+from .tritrack import PAIRS
 
 
 class Busy(Exception):
@@ -41,6 +42,7 @@ class Manager:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.adapters = adapters if adapters is not None else {
             (GUIDE, LIST): lambda live: collect(fetch if live else fixture_reader(fixture))}
+        self.supported_pairs = PAIRS if adapters is None else self.adapters
         with closing(self.connect()) as db:
             # 261205TT004C_FIX01: 기존 ID를 유지하면서 요강·공지 주소 쌍으로 원본을 구분한다.
             with self.writer(), db:
@@ -169,8 +171,8 @@ class Manager:
             has_races = db.execute("SELECT 1 FROM sqlite_master WHERE name='races'").fetchone()
             for row in targets:
                 i = row["id"]
-                row["supported"] = self.source(row["guide"], row["notice"]) in self.adapters
-                row["history"] = [dict(at=h["at"], mode=h["mode"], **json.loads(h["result"])) for h in
+                row["supported"] = self.source(row["guide"], row["notice"]) in self.supported_pairs
+                row["history"] = [{**json.loads(h["result"]), "at": h["at"], "mode": h["mode"]} for h in
                                   db.execute("SELECT * FROM history WHERE target=? ORDER BY id DESC", (i,))]
                 row["schedules"] = []
                 if has_races:
