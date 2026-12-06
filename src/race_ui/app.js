@@ -50,7 +50,9 @@ function render() {
     last.textContent=!t.supported?"수집 미지원":h?labels[h.status]:"검증 전";
     if (!t.supported) last.append(el("small","연결된 수집기 없음"));
     if (h) last.append(el("small",displayTime(h.at)+" · "+modeName(h.mode)));
-    row.append(first,title,el("td",t.active?"활성":"비활성"),last); $("rows").append(row);
+    const production=el("td",t.production.status);
+    production.append(el("small",[t.production.at && displayTime(t.production.at), t.production.reason].filter(Boolean).join(" · ")));
+    row.append(first,title,el("td",t.active?"활성":"비활성"),last,production); $("rows").append(row);
   }
   controls(); details(targets.find(t=>t.id===current));
 }
@@ -60,16 +62,37 @@ function edit(t) {
   f.active.checked=!!t.active; $("formTitle").textContent="대회 수정"; $("save").textContent="저장"; $("reset").hidden=false;
   details(t);
 }
+function batchDetails(box, batch) {
+  box.append(el("h3","운영 배치"), el("p",[batch.status, batch.reason, batch.at && displayTime(batch.at)+" KST"].filter(Boolean).join(" · ")));
+  const time = v => v && v.includes("T") ? displayTime(v) : (v || "미확인");
+  for (const [heading, rows] of [["이번 관측",batch.observed],["마지막 확정값",batch.confirmed]]) {
+    box.append(el("h4",heading + (rows === batch.confirmed && batch.edition ? " · "+batch.edition : "")));
+    if (!rows?.length) box.append(el("p","자료 없음"));
+    for (const r of rows || []) {
+      const item=el("article");
+      const day=r.race ? time(r.race) : [r.event_start,r.event_end].filter(Boolean).join(" ~ ") || "미확인";
+      item.append(el("strong",r.course),el("p","대회일 "+day+" · 참가비 "+(r.fee == null ? "미확인" : r.fee.toLocaleString("ko-KR")+"원")),
+        el("p","접수 "+time(r.start)+" ~ "+time(r.close)));
+      if (r.general_close) item.append(el("p","전체 마감 안내 "+r.general_close+" (연도 미확인)"));
+      const sources = new Map();
+      const names = {...fields, course:"코스",edition:"회차",event_start:"행사 시작",event_end:"행사 종료",start_text:"접수 안내",general_close_text:"전체 마감"};
+      for (const [key,note] of Object.entries(r.notes)) item.append(el("p",names[key]+" · "+note));
+      for (const [key,url] of Object.entries(r.sources)) sources.set(url,[...(sources.get(url)||[]),names[key]]);
+      for (const [url,labels] of sources) item.append(link(labels.join("·")+" 출처",url)," ");
+      box.append(item);
+    }
+  }
+}
 function details(t) {
   const box=$("details"); box.replaceChildren(); box.className="";
   if(!t) return;
-  box.className="panel"; box.append(el("h2",t.name),link("대회요강",t.guide)," · ",link("공지사항",t.notice),el("h3","수집 일정"));
+  box.className="panel"; box.append(el("h2",t.name),link("대회요강",t.guide)," · ",link("공지사항",t.notice),el("h3","웹 수동 수집 일정"));
   if(!t.schedules.length) box.append(el("p","저장된 일정이 없습니다."));
   for(const s of t.schedules) {
     const item=el("article"); item.append(el("strong","제"+s.edition+"회 · "+s.course+" · "+modeName(s.mode)),
       el("p",displayTime(s.race)+" · "+s.place),el("p","접수 "+displayTime(s.start)+" ~ "+displayTime(s.close)+" · "+s.fee.toLocaleString("ko-KR")+"원"),link("원문",s.source)); box.append(item);
   }
-  box.append(el("h3","검증 이력 및 알림 후보"));
+  box.append(el("h3","웹 수동 검증 이력 및 알림 후보"));
   if(!t.history.length) box.append(el("p","검증 이력이 없습니다."));
   for(const h of t.history) {
     const item=el("article"); item.append(el("strong",labels[h.status]+" · "+modeName(h.mode)),el("small",displayTime(h.at)));
@@ -86,6 +109,7 @@ function details(t) {
     }
     if(!h.candidates.length) item.append(el("small","알림 후보 0건")); box.append(item);
   }
+  batchDetails(box,t.production);
 }
 async function reload() { targets=await api("/api/targets"); render(); }
 $("editor").onreset=()=>{current=null;$("formTitle").textContent="대회 등록";$("save").textContent="등록";$("reset").hidden=true;details(null);};

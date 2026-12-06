@@ -5,12 +5,13 @@ import json
 from pathlib import Path
 
 from .cherry import FIXTURE
+from .race_batch_view import snapshot
 from .race_manager import Busy, Manager, SourceChange
 
 ASSETS = Path(__file__).with_name("race_ui")
 
 
-def handler(manager):
+def handler(manager, batch_db=None):
     class Handler(BaseHTTPRequestHandler):
         def send(self, status, content, mime="application/json"):
             body = content if isinstance(content, bytes) else json.dumps(content, ensure_ascii=False).encode()
@@ -30,7 +31,11 @@ def handler(manager):
             if not self.local():
                 return self.send(403, {})
             if self.path == "/api/targets":
-                return self.send(200, manager.view())
+                targets = manager.view()
+                results = snapshot(batch_db, targets)
+                for target in targets:
+                    target["production"] = results[target["id"]]
+                return self.send(200, targets)
             asset = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
                      "/style.css": ("style.css", "text/css")}.get(self.path)
             if asset:
@@ -68,8 +73,12 @@ def main():
     parser.add_argument("--db", type=Path, default=Path.home()/".tritrack-web"/"development.sqlite")
     parser.add_argument("--fixture", type=Path, default=FIXTURE)
     parser.add_argument("--port", type=int, default=8040)
+    parser.add_argument("--batch-db", type=Path, help="운영 실수집 SQLite (읽기 전용)")
     args = parser.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler(Manager(args.db, args.fixture))) as server:
+    if args.batch_db and (args.batch_db.resolve() == args.db.resolve() or
+                          (args.db.exists() and args.batch_db.exists() and args.db.samefile(args.batch_db))):
+        parser.error("웹 등록 DB와 배치 DB는 별도 경로를 지정하세요.")
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler(Manager(args.db, args.fixture), args.batch_db)) as server:
         print(f"http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
 

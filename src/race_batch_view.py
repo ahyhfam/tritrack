@@ -1,0 +1,159 @@
+"""Read a committed production collection snapshot for registered web targets."""
+from contextlib import closing
+from datetime import date, datetime
+import json
+import re
+import sqlite3
+
+from .cherry_source import GUIDE, KST, LIST, detail_number
+from .race_plans import PLANS
+from .tritrack_delivery import PRODUCTION_ID
+
+SCHEMA = {"settings": ("mode", "running"),
+          "targets": ("id", "name", "active", "guide", "notice", "status", "at", "reason", "observed"),
+          "editions": ("target", "edition", "details")}
+PLANS_BY_PAIR = {plan.primary: plan for plan in PLANS.values()}
+PLANS_BY_PAIR[GUIDE, LIST] = PLANS["경주벚꽃마라톤"]
+
+
+def kst(value):
+    if isinstance(value, str):
+        try:
+            instant = datetime.fromisoformat(value)
+            if instant.tzinfo:
+                return instant.astimezone(KST).isoformat(timespec="seconds")
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def safe_source(url, plan):
+    if not isinstance(url, str):
+        return None
+    if url in plan.primary + plan.urls:
+        return url
+    if plan == PLANS["경주벚꽃마라톤"]:
+        if url in (GUIDE, LIST):
+            return url
+        try:
+            number = detail_number(url)
+        except ValueError:
+            return None
+        if number:
+            return f"{LIST}?abmode=view&code=B5&no={number}"
+    elif plan.detail and plan.detail(url):
+        return url
+    return None
+
+
+def calendar_day(value):
+    try:
+        return date.fromisoformat(value).isoformat()
+    except (ValueError, TypeError):
+        return None
+
+
+def courses(raw, plan):
+    values = json.loads(raw or "{}")
+    if not isinstance(values, dict):
+        raise ValueError("invalid courses")
+    result = []
+    for course, row in values.items():
+        if not isinstance(row, dict):
+            raise ValueError("invalid course")
+        # Public course vocabulary only. Unknown labels never echo arbitrary stored text.
+        label = course if re.fullmatch(r"하프(?:코스)?|(?:4|5|10)(?:[kK](?:[mM])?)(?:코스|커플런| (?:고등부|중등부|초등부))?|초급\s*[12]|중급|상급|본접수", course) else "미확인"
+        evidence = row.get("evidence", {})
+        if not isinstance(evidence, dict):
+            raise ValueError("invalid evidence")
+        sources = {}
+        for field in ("edition","course","race","event_start","event_end","fee","start","close","start_text","general_close_text"):
+            proof = evidence.get(field)
+            if isinstance(proof, dict):
+                url = safe_source(proof.get("url"), plan)
+                if url:
+                    sources[field] = url
+        fee = row.get("fee")
+        start = kst(row.get("start"))
+        close = kst(row.get("close"))
+        if not start and re.fullmatch(r"\d{1,2}월\s*\d{1,2}일\([월화수목금토일]\)\s*\d{1,2}시", str(row.get("start_text"))):
+            start = row["start_text"] + " (연도 미확인)"
+        if row.get("close") == "선착순 마감":
+            close = "선착순 마감"
+        general = row.get("general_close_text")
+        notes = {key: status for key, status in row.get("field_status", {}).items()
+                 if key in ("fee", "start", "close", "race", "course")
+                 and status in ("근거 불일치", "미공개", "확인 필요 · 마지막 확정값 유지")}
+        result.append(dict(course=label, race=kst(row.get("race")), event_start=calendar_day(row.get("event_start")),
+                           event_end=calendar_day(row.get("event_end")), start=start, close=close,
+                           general_close=general if isinstance(general,str) and re.fullmatch(r"\d{1,2}월\s*\d{1,2}일",general) else None,
+                           fee=fee if type(fee) is int and fee >= 0 else None, notes=notes, sources=sources))
+    return result
+
+
+def short_reason(status, reason):
+    if status == "실패":
+        if isinstance(reason, str) and re.fullmatch(r"HTTP [45]\d\d", reason):
+            return reason
+        return "수집 실패"
+    if status == "확인 필요":
+        for phrase in ("근거 불일치", "미공개", "추출 실패", "회차 확인 필요"):
+            if phrase in (reason or ""):
+                return phrase
+        return "공식 자료 확인 필요"
+    return "수집 결과 0건" if reason == "0건" else ""
+
+
+def snapshot(path, targets):
+    if path is None:
+        return {t["id"]: {"status":"조회 불가", "reason":"운영 배치 DB 미설정"} for t in targets}
+    results = {}
+    try:
+        if not path.is_file():
+            raise ValueError("unavailable")
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("BEGIN")
+            if db.execute("PRAGMA application_id").fetchone()[0] != PRODUCTION_ID:
+                raise ValueError("wrong application")
+            types = {r[1]:r[2] for r in db.execute("PRAGMA main.table_list") if r[0] == "main"}
+            for table, columns in SCHEMA.items():
+                if types.get(table) != "table":
+                    raise ValueError("wrong table")
+                info = db.execute(f"PRAGMA main.table_xinfo({table})").fetchall()
+                expected_types = {"settings": ("TEXT", "INTEGER"),
+                                  "targets": ("INTEGER",) + ("",) * 8,
+                                  "editions": ("", "", "")}
+                if (tuple(r[1] for r in info) != columns or any(r[6] for r in info)
+                        or tuple(r[2].upper() for r in info) != expected_types[table]):
+                    raise ValueError("wrong schema")
+            if db.execute("SELECT mode FROM settings LIMIT 2").fetchall() != [("production",)]:
+                raise ValueError("wrong mode")
+            for t in targets:
+                key = t["id"]
+                row = db.execute("SELECT guide,notice,active,status,at,reason,observed FROM targets WHERE id=?", (key,)).fetchone()
+                if not t["active"]:
+                    result = {"status":"비활성"}
+                elif row is None:
+                    result = {"status":"미수집", "reason":"배치 결과 없음"}
+                elif row[:2] != (t["guide"], t["notice"]):
+                    result = {"status":"등록 정보 변경"}
+                elif not row[2]:
+                    result = {"status":"비활성", "reason":"배치 목록에서 비활성"}
+                elif row[:2] not in PLANS_BY_PAIR or row[3] == "미지원":
+                    result = {"status":"미지원"}
+                else:
+                    plan = PLANS_BY_PAIR[row[:2]]
+                    status = row[3] or "미수집"
+                    if status not in ("성공","확인 필요","실패","미수집","비활성"):
+                        raise ValueError("invalid status")
+                    prior = db.execute("""SELECT edition,details FROM editions WHERE target=? AND typeof(edition)='integer'
+                                       ORDER BY edition DESC LIMIT 1""", (key,)).fetchone()
+                    result = dict(status=status, at=kst(row[4]), reason=short_reason(status,row[5]),
+                                  observed=courses(row[6],plan) if status in ("성공","확인 필요") else [],
+                                  confirmed=courses(prior[1],plan) if prior else [], edition=prior[0] if prior else None)
+                results[key] = result
+        return results
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError, AttributeError, RecursionError, OverflowError):
+        return {t["id"]: {"status":"조회 불가", "reason":"운영 배치 DB 읽기 실패"} for t in targets}
