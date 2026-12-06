@@ -8,7 +8,7 @@ from .observability import WebMetrics
 from pathlib import Path
 
 from .race_batch_view import snapshot
-from .race_manual import Manual, public_snapshot
+from .race_manual import Manual, public_snapshot, resolved
 from .race_manager import Busy, Manager, SourceChange
 
 ASSETS = Path(__file__).with_name("race_ui")
@@ -75,6 +75,7 @@ def handler(manager, batch_db=None, collector=public_snapshot):
                 results = snapshot(batch_db, targets)
                 for target in targets:
                     target["production"] = results[target["id"]]
+                    target["confirmed"] = resolved(target["production"], [h for h in target["history"] if h["mode"] == "manual"])
                 return self.send(200, targets)
             asset = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
                      "/style.css": ("style.css", "text/css")}.get(self.path)

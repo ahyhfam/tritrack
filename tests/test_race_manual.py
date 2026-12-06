@@ -22,6 +22,7 @@ def site(tmp_path):
     manager = Manager(tmp_path/"web.db")
     batch = tmp_path/"batch.db"
     targets = [(manager.save(n,*p,True),n,1,*p) for n,p in SOURCES.items()]
+    (tmp_path/"batch.db.lock").touch()
     with closing(sqlite3.connect(batch)) as db:
         setup(db,"production",targets)
     calls, overrides = [], {}
@@ -166,3 +167,106 @@ def test_mixed_fields_and_no_client_source(site):
     request(site,"confirm",token=token)
     stored=Manager(site[1].path).view()[0]["history"][0]["values"][course]
     assert stored==dict(old,fee=old["fee"]+1000)
+
+
+@pytest.mark.parametrize("when,expected", [
+    ("2025-02-01T00:00:00.000002+00:00", 50000),
+    ("2025-02-01T00:00:00+00:00", 40000),
+    ("2025-02-01T09:00:00.000001+09:00", "conflict"),
+    ("2025-02-01T09:00:00", "conflict"),
+    (None, "conflict"),
+])
+def test_same_edition_field_confirmation(site, when, expected):
+    _, manager, path, _, overrides = site
+    name = next(iter(SOURCES))
+    edition, rows, reason, checks = public_snapshot(name, False)
+    course = "하프"
+    proof = rows[course]["evidence"]["fee"]
+    manual_at = "2025-02-01T09:00:00.000001+09:00"
+    change = dict(course=course, field="fee", before=None, after=40000, source=proof["url"], at=manual_at)
+    old = dict(edition=edition, changes=[change], values={course: {"fee": 40000}})
+    with closing(manager.connect()) as db, db:
+        manager.record(db, 1, "legacy", manual_at, "manual", old)
+    proof["at"] = when
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("INSERT INTO editions VALUES(1,?,?)", (edition,json.dumps(rows)))
+        db.execute("UPDATE targets SET status='실패',at='2099-01-01T00:00:00+09:00'")
+    rows[course]["fee"] = 40000
+    overrides[name] = lambda: (edition,rows,reason,checks)
+    token = str(uuid4())
+    result = request(site,"refresh",ids=[1],token=token)[0]
+    resolved = request(site,"targets")[0]["confirmed"]["rows"][course]
+    assert resolved["race"]["origin"] == "운영 배치"
+    if expected == "conflict":
+        assert resolved["fee"]["conflict"] and "충돌" in result["status"]
+        assert request(site,"confirm",token=token) == 0
+    elif expected == 40000:
+        assert resolved["fee"]["origin"] == "수동 확인"
+        assert not result["changes"]
+    else:
+        assert [(c["before"],c["after"]) for c in result["changes"]] == [(50000,40000)]
+        assert request(site,"confirm",token=token) == 1
+        target = request(site,"targets")[0]
+        fee = target["confirmed"]["rows"][course]["fee"]
+        assert fee["origin"] == "수동 확인" and fee["at"] == target["history"][0]["confirmed_at"]
+        assert target["confirmed"]["rows"][course]["start"]["origin"] == "운영 배치"
+    overrides[name] = lambda: (edition+1,rows,reason,checks)
+    newer = request(site,"refresh",ids=[1],token=str(uuid4()))[0]
+    assert newer["changes"] and all(c["before"] is None for c in newer["changes"])
+    overrides[name] = lambda: (edition-1,rows,reason,checks)
+    assert request(site,"refresh",ids=[1],token=str(uuid4()))[0]["status"] == "회차 불일치"
+
+
+def test_new_target_and_save_lock(site, monkeypatch):
+    import fcntl
+
+    _, manager, path, _, overrides = site
+    name, pair = next(iter(SOURCES.items()))
+    # Model a newly registered approved target absent from the batch import.
+    with closing(manager.connect()) as db, db:
+        db.execute("DELETE FROM targets WHERE id=1")
+    target = request(site,"targets",name=name,guide=pair[0],notice=pair[1],active=True)
+    assert target > 5 and request(site,"targets")[-1]["supported"]
+    lock_path = str(path)+".lock"
+    def collect():
+        with open(lock_path,"rb") as writer:
+            fcntl.flock(writer,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return public_snapshot(name,False)
+    overrides[name] = collect
+    token = str(uuid4())
+    before = [p.read_bytes() for p in (manager.path,path)]
+    result = request(site,"refresh",ids=[target],token=token)[0]
+    assert result["changes"] and all(c["before"] is None for c in result["changes"])
+    with open(lock_path,"rb") as writer:
+        fcntl.flock(writer,fcntl.LOCK_EX)
+        with pytest.raises(HTTPError) as error:
+            request(site,"confirm",token=token)
+        assert "다시 조회" in json.load(error.value)["error"]
+    assert before == [p.read_bytes() for p in (manager.path,path)]
+    original_record = manager.record
+    def record(*args):
+        with open(lock_path,"rb") as competing_writer:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(competing_writer,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        original_record(*args)
+    monkeypatch.setattr(manager, "record", record)
+    with ThreadPoolExecutor() as pool:
+        saves = list(pool.map(lambda _: request(site,"confirm",token=token), range(2)))
+    assert sorted(saves) == [0,1] and len(manager.view()[-1]["history"]) == 1
+    assert path.read_bytes() == before[1]
+
+
+@pytest.mark.parametrize("problem", ["running","lock"])
+def test_save_requires_verifiable_batch(site, problem):
+    from pathlib import Path
+
+    token = str(uuid4())
+    assert request(site,"refresh",ids=[1],token=token)[0]["changes"]
+    if problem == "lock":
+        Path(str(site[2])+".lock").unlink()
+    else:
+        with closing(sqlite3.connect(site[2])) as db, db:
+            db.execute("UPDATE settings SET running=1")
+    with pytest.raises(HTTPError):
+        request(site,"confirm",token=token)
+    assert not site[1].view()[0]["history"]

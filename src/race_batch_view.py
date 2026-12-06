@@ -6,6 +6,7 @@ import re
 import sqlite3
 
 from .cherry_source import GUIDE, KST, LIST, detail_number
+from .race_fields import gaps, instant
 from .race_plans import PLANS
 from .tritrack_delivery import PRODUCTION_ID
 
@@ -67,12 +68,15 @@ def courses(raw, plan):
         if not isinstance(evidence, dict):
             raise ValueError("invalid evidence")
         sources = {}
+        times = {}
         for field in ("edition","course","race","event_start","event_end","fee","start","close","start_text","general_close_text"):
             proof = evidence.get(field)
             if isinstance(proof, dict):
                 url = safe_source(proof.get("url"), plan)
                 if url:
                     sources[field] = url
+                    at = instant(proof.get("at"))
+                    times[field] = at.astimezone(KST).isoformat() if at else None
         fee = row.get("fee")
         start = kst(row.get("start"))
         close = kst(row.get("close"))
@@ -87,7 +91,10 @@ def courses(raw, plan):
         result.append(dict(course=label, race=kst(row.get("race")), event_start=calendar_day(row.get("event_start")),
                            event_end=calendar_day(row.get("event_end")), start=start, close=close,
                            general_close=general if isinstance(general,str) and re.fullmatch(r"\d{1,2}월\s*\d{1,2}일",general) else None,
-                           fee=fee if type(fee) is int and fee >= 0 else None, notes=notes, sources=sources))
+                           fee=fee if type(fee) is int and fee >= 0 else None, notes=notes, sources=sources, times=times,
+                           invalid=sorted(gaps(1, {course: row}).get(course, set()) |
+                                          {k for k,v in row.get("field_status", {}).items()
+                                           if v and v != "확인 필요 · 마지막 확정값 유지"})))
     return result
 
 
@@ -104,7 +111,7 @@ def short_reason(status, reason):
     return "수집 결과 0건" if reason == "0건" else ""
 
 
-def snapshot(path, targets):
+def snapshot(path, targets, *, saving=False):
     if path is None:
         return {t["id"]: {"status":"조회 불가", "reason":"운영 배치 DB 미설정"} for t in targets}
     results = {}
@@ -130,6 +137,8 @@ def snapshot(path, targets):
                     raise ValueError("wrong schema")
             if db.execute("SELECT mode FROM settings LIMIT 2").fetchall() != [("production",)]:
                 raise ValueError("wrong mode")
+            if saving and db.execute("SELECT running FROM settings").fetchone() != (0,):
+                raise ValueError("batch running")
             for t in targets:
                 key = t["id"]
                 row = db.execute("SELECT guide,notice,active,status,at,reason,observed FROM targets WHERE id=?", (key,)).fetchone()
