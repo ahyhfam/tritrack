@@ -10,279 +10,8 @@
   },
   "panels": [
     {
-      "id": 1,
-      "title": "운영 배치 · 선택 기간",
-      "type": "row",
-      "collapsed": false,
-      "panels": [],
-      "gridPos": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 1
-      }
-    },
-    {
-      "id": 2,
-      "title": "시작 횟수",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "count(sum by (run_id) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"start\" | json run_id=\"run_id\" [$__range])))",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": "",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "기록 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 1,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 3,
-      "title": "종료 횟수",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "count(sum by (run_id) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json run_id=\"run_id\" [$__range])))",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": "",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "기록 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 1,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 4,
-      "title": "중복 실행 차단 횟수",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "count(sum by (run_id) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"duplicate\" | json run_id=\"run_id\" [$__range]))) or (0 * count(sum by (run_id) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"start\" | json run_id=\"run_id\" [$__range]))))",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": "",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "기록 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 1,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 5,
-      "title": "최근 종료 시각",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "max(max_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json finished_ms=\"finished_ms\" | unwrap finished_ms | __error__=\"\" [$__range]))",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": "",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "dateTimeAsLocal",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 5,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 6,
-      "title": "최근 종료 · 실행 소요 시간",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "last_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json v=\"elapsed_ms\" | unwrap v | __error__=\"\" [$__range]) by (service)",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": "",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ms",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 5,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 7,
-      "title": "최근 종료 · 처리 대상",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "last_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json v=\"targets\" | unwrap v | __error__=\"\" [$__range]) by (service)",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": "",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 5,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
       "id": 8,
-      "title": "최근 종료 · 성공",
+      "title": "최근 배치 · 대회 성공",
       "type": "stat",
       "datasource": {
         "type": "loki",
@@ -318,57 +47,15 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 9,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 9,
-      "title": "최근 종료 · 확인 필요",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
+        "y": 0,
+        "w": 6,
+        "h": 3
       },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "last_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json v=\"review\" | unwrap v | __error__=\"\" [$__range]) by (service)",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": "",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 9,
-        "w": 8,
-        "h": 4
-      }
+      "description": "261206TT004U_FIX02 · 선택한 실행 유형의 최근 종료 결과에서 성공한 대상 수를 표시한다."
     },
     {
       "id": 10,
-      "title": "최근 종료 · 실패",
+      "title": "최근 배치 · 대회 실패",
       "type": "stat",
       "datasource": {
         "type": "loki",
@@ -403,15 +90,16 @@
         "textMode": "auto"
       },
       "gridPos": {
-        "x": 16,
-        "y": 9,
-        "w": 8,
-        "h": 4
-      }
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 3
+      },
+      "description": "261206TT004U_FIX02 · 선택한 실행 유형의 최근 종료 결과에서 실패한 대상 수를 표시한다."
     },
     {
-      "id": 11,
-      "title": "최근 종료 · 건너뜀",
+      "id": 28,
+      "title": "마지막 배치 종료 후 경과",
       "type": "stat",
       "datasource": {
         "type": "loki",
@@ -420,7 +108,51 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "last_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json v=\"skipped\" | unwrap v | __error__=\"\" [$__range]) by (service)",
+          "expr": "max(max_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json finished_ms=\"finished_ms\" | unwrap finished_ms | __error__=\"\" [$__range]))",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "legendFormat": "",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dateTimeFromNow",
+          "noValue": "데이터 없음"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 3
+      },
+      "description": "261206TT004U_FIX02 · 최근 종료 시각을 현재 기준 상대 시간으로 표시한다."
+    },
+    {
+      "id": 29,
+      "title": "운영 데이터 수집 상태",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(sum by (run_id) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json run_id=\"run_id\" [$__range]))) > bool 0",
           "datasource": {
             "type": "loki",
             "uid": "loki"
@@ -432,7 +164,17 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "데이터 없음"
+          "noValue": "종료 기록 없음",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "종료 기록 수신"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -446,16 +188,17 @@
         "textMode": "auto"
       },
       "gridPos": {
-        "x": 0,
-        "y": 13,
-        "w": 8,
-        "h": 4
-      }
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 3
+      },
+      "description": "261206TT004U_FIX02 · 선택 기간에 종료 기록이 들어왔는지 표시한다. 실행 성공 여부는 상세 로그에서 확인한다."
     },
     {
-      "id": 12,
-      "title": "실행 및 대상 결과 · 정상 빈 결과는 empty",
-      "type": "logs",
+      "id": 30,
+      "title": "배치 소요 시간 추이",
+      "type": "timeseries",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -463,300 +206,45 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json | event=~\"start|end|target|duplicate\"",
+          "expr": "last_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json v=\"elapsed_ms\" | unwrap v | __error__=\"\" [$__auto]) by (service)",
           "datasource": {
             "type": "loki",
             "uid": "loki"
           },
-          "legendFormat": ""
+          "legendFormat": "소요 시간",
+          "queryType": "range"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "noValue": "데이터 없음"
+          "unit": "ms",
+          "noValue": "데이터 없음",
+          "custom": {
+            "spanNulls": false,
+            "showPoints": "auto"
+          }
         },
         "overrides": []
       },
-      "options": {},
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
       "gridPos": {
         "x": 0,
-        "y": 17,
+        "y": 3,
         "w": 24,
-        "h": 8
-      }
-    },
-    {
-      "id": 13,
-      "title": "수집·발송 오류",
-      "type": "logs",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "{service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json | outcome=~\"failed|unknown|timeout|forbidden|error\"",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": ""
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {},
-      "gridPos": {
-        "x": 0,
-        "y": 25,
-        "w": 24,
-        "h": 8
-      }
-    },
-    {
-      "id": 14,
-      "title": "내부 웹 API · 최근 5분",
-      "type": "row",
-      "collapsed": false,
-      "panels": [],
-      "gridPos": {
-        "x": 0,
-        "y": 33,
-        "w": 24,
-        "h": 1
-      }
-    },
-    {
-      "id": 15,
-      "title": "프로세스 누적 요청 수 · 경로/메서드/상태",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (route,method,status) (tritrack_api_seconds_count)",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{route}} {{method}} {{status}}",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 34,
-        "w": 8,
         "h": 4
-      }
-    },
-    {
-      "id": 16,
-      "title": "요청률 · 경로/메서드/상태",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
       },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (route,method,status) (rate(tritrack_api_seconds_count[5m]))",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{route}} {{method}} {{status}}",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 34,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 17,
-      "title": "지연 표본 수 · 5분 증가량 추정",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(increase(tritrack_api_seconds_count[5m]))",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "미수집"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 34,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 18,
-      "title": "4xx 비율",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "((sum(rate(tritrack_api_seconds_count{status=~\"4..\"}[5m])) or vector(0)) / (sum(rate(tritrack_api_seconds_count[5m])) > 0))*100",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "noValue": "무트래픽 / 미수집"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 38,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 19,
-      "title": "5xx 비율",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "((sum(rate(tritrack_api_seconds_count{status=~\"5..\"}[5m])) or vector(0)) / (sum(rate(tritrack_api_seconds_count[5m])) > 0))*100",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "noValue": "무트래픽 / 미수집"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 38,
-        "w": 8,
-        "h": 4
-      }
+      "description": "261206TT004U_FIX02 · 각 조회 구간의 마지막 종료 기록을 연결한다."
     },
     {
       "id": 20,
-      "title": "평균 응답시간",
-      "type": "stat",
+      "title": "웹 API 응답시간",
+      "type": "timeseries",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -769,126 +257,63 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ms",
-          "noValue": "무트래픽 / 미수집"
+          "legendFormat": "평균",
+          "instant": false,
+          "range": true
         },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 38,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 21,
-      "title": "p50 응답시간",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
         {
-          "refId": "A",
+          "refId": "B",
           "expr": "1000 * histogram_quantile(0.5,sum by (le) (rate(tritrack_api_seconds_bucket[5m]))) and (sum(rate(tritrack_api_seconds_count[5m])) > 0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ms",
-          "noValue": "무트래픽 / 미수집"
+          "legendFormat": "p50",
+          "instant": false,
+          "range": true
         },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 42,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 22,
-      "title": "p95 응답시간",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
         {
-          "refId": "A",
+          "refId": "C",
           "expr": "1000 * histogram_quantile(0.95,sum by (le) (rate(tritrack_api_seconds_bucket[5m]))) and (sum(rate(tritrack_api_seconds_count[5m])) > 0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "",
-          "instant": true,
-          "range": false
+          "legendFormat": "p95",
+          "instant": false,
+          "range": true
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
-          "noValue": "무트래픽 / 미수집"
+          "noValue": "무트래픽 / 미수집",
+          "custom": {
+            "spanNulls": false,
+            "showPoints": "auto"
+          }
         },
         "overrides": []
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
       },
       "gridPos": {
-        "x": 8,
-        "y": 42,
-        "w": 8,
-        "h": 4
-      }
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 8
+      },
+      "description": "261206TT004U_FIX02 · 최근 5분의 평균·p50·p95를 ms로 표시한다. 표본이 없는 구간은 비워 둔다."
     },
     {
-      "id": 23,
-      "title": "p99 응답시간",
-      "type": "stat",
+      "id": 31,
+      "title": "웹 API 느린 요청 비율 · 500ms 초과",
+      "type": "timeseries",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -896,171 +321,882 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "1000 * histogram_quantile(0.99,sum by (le) (rate(tritrack_api_seconds_bucket[5m]))) and (sum(rate(tritrack_api_seconds_count[5m])) > 0)",
+          "expr": "100 * (sum(rate(tritrack_api_seconds_count[5m])) - sum(rate(tritrack_api_seconds_bucket{le=\"0.5\"}[5m]))) / (sum(rate(tritrack_api_seconds_count[5m])) > 0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "",
-          "instant": true,
-          "range": false
+          "legendFormat": "500ms 초과",
+          "instant": false,
+          "range": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ms",
-          "noValue": "무트래픽 / 미수집"
+          "unit": "percent",
+          "noValue": "무트래픽 / 미수집",
+          "custom": {
+            "spanNulls": false,
+            "showPoints": "auto"
+          }
         },
         "overrides": []
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
       },
       "gridPos": {
-        "x": 16,
-        "y": 42,
-        "w": 8,
-        "h": 4
-      }
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 8
+      },
+      "description": "261206TT004U_FIX02 · 최근 5분의 500ms 초과 요청 / 전체 요청(%). 전체 요청이 없으면 값을 표시하지 않는다."
+    },
+    {
+      "id": 1,
+      "title": "배치 상세",
+      "type": "row",
+      "collapsed": true,
+      "panels": [
+        {
+          "id": 2,
+          "title": "시작 횟수",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(sum by (run_id) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"start\" | json run_id=\"run_id\" [$__range])))",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "기록 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 16,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 3,
+          "title": "종료 횟수",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(sum by (run_id) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json run_id=\"run_id\" [$__range])))",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "기록 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 8,
+            "y": 16,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 4,
+          "title": "중복 실행 차단 횟수",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(sum by (run_id) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"duplicate\" | json run_id=\"run_id\" [$__range]))) or (0 * count(sum by (run_id) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"start\" | json run_id=\"run_id\" [$__range]))))",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "기록 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 16,
+            "y": 16,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 5,
+          "title": "최근 종료 시각",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(max_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json finished_ms=\"finished_ms\" | unwrap finished_ms | __error__=\"\" [$__range]))",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "dateTimeAsLocal",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 20,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 6,
+          "title": "최근 종료 · 실행 소요 시간",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json v=\"elapsed_ms\" | unwrap v | __error__=\"\" [$__range]) by (service)",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ms",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 8,
+            "y": 20,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 7,
+          "title": "최근 종료 · 처리 대상",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json v=\"targets\" | unwrap v | __error__=\"\" [$__range]) by (service)",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 16,
+            "y": 20,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 9,
+          "title": "최근 종료 · 확인 필요",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json v=\"review\" | unwrap v | __error__=\"\" [$__range]) by (service)",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 24,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 11,
+          "title": "최근 종료 · 건너뜀",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"end\" | json v=\"skipped\" | unwrap v | __error__=\"\" [$__range]) by (service)",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 8,
+            "y": 24,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 12,
+          "title": "실행 및 대상 결과 · 정상 빈 결과는 empty",
+          "type": "logs",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "{service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json | event=~\"start|end|target|duplicate\"",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {},
+          "gridPos": {
+            "x": 0,
+            "y": 28,
+            "w": 24,
+            "h": 8
+          }
+        },
+        {
+          "id": 13,
+          "title": "수집·발송 오류",
+          "type": "logs",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "{service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json | outcome=~\"failed|unknown|timeout|forbidden|error\"",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {},
+          "gridPos": {
+            "x": 0,
+            "y": 36,
+            "w": 24,
+            "h": 8
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 1
+      },
+      "description": "261206TT004U_FIX02 · 기존 상세 지표를 필요할 때 펼쳐 본다."
+    },
+    {
+      "id": 14,
+      "title": "API 상세",
+      "type": "row",
+      "collapsed": true,
+      "panels": [
+        {
+          "id": 15,
+          "title": "프로세스 누적 요청 수 · 경로/메서드/상태",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (route,method,status) (tritrack_api_seconds_count)",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "{{route}} {{method}} {{status}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 17,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 16,
+          "title": "요청률 · 경로/메서드/상태",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (route,method,status) (rate(tritrack_api_seconds_count[5m]))",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "{{route}} {{method}} {{status}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 8,
+            "y": 17,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 17,
+          "title": "지연 표본 수 · 5분 증가량 추정",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(increase(tritrack_api_seconds_count[5m]))",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "미수집"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 16,
+            "y": 17,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 18,
+          "title": "4xx 비율",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "((sum(rate(tritrack_api_seconds_count{status=~\"4..\"}[5m])) or vector(0)) / (sum(rate(tritrack_api_seconds_count[5m])) > 0))*100",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "noValue": "무트래픽 / 미수집"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 21,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 19,
+          "title": "5xx 비율",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "((sum(rate(tritrack_api_seconds_count{status=~\"5..\"}[5m])) or vector(0)) / (sum(rate(tritrack_api_seconds_count[5m])) > 0))*100",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "noValue": "무트래픽 / 미수집"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 8,
+            "y": 21,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 23,
+          "title": "p99 응답시간",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * histogram_quantile(0.99,sum by (le) (rate(tritrack_api_seconds_bucket[5m]))) and (sum(rate(tritrack_api_seconds_count[5m])) > 0)",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ms",
+              "noValue": "무트래픽 / 미수집"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 16,
+            "y": 21,
+            "w": 8,
+            "h": 4
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 1
+      },
+      "description": "261206TT004U_FIX02 · 기존 상세 지표를 필요할 때 펼쳐 본다."
     },
     {
       "id": 24,
-      "title": "외부 공식 출처 · 선택 기간",
+      "title": "외부 공식 출처 상세",
       "type": "row",
-      "collapsed": false,
-      "panels": [],
+      "collapsed": true,
+      "panels": [
+        {
+          "id": 25,
+          "title": "출처 요청 수",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (group,outcome) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"source\" | json group=\"group\",outcome=\"outcome\" [$__range]))",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "{{group}} {{outcome}}",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 18,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 26,
+          "title": "출처 평균 지연",
+          "type": "stat",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "avg_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"source\" | json group=\"group\",v=\"elapsed_ms\" | unwrap v | __error__=\"\" [$__range]) by (group)",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": "{{group}}",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ms",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            },
+            "textMode": "auto"
+          },
+          "gridPos": {
+            "x": 8,
+            "y": 18,
+            "w": 8,
+            "h": 4
+          }
+        },
+        {
+          "id": 27,
+          "title": "403·타임아웃 및 보완 출처 결과",
+          "type": "logs",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "{service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"source\"",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "데이터 없음"
+            },
+            "overrides": []
+          },
+          "options": {},
+          "gridPos": {
+            "x": 0,
+            "y": 22,
+            "w": 24,
+            "h": 8
+          }
+        }
+      ],
       "gridPos": {
         "x": 0,
-        "y": 46,
+        "y": 17,
         "w": 24,
         "h": 1
-      }
-    },
-    {
-      "id": 25,
-      "title": "출처 요청 수",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
       },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (group,outcome) (count_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"source\" | json group=\"group\",outcome=\"outcome\" [$__range]))",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": "{{group}} {{outcome}}",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 47,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 26,
-      "title": "출처 평균 지연",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "avg_over_time({service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"source\" | json group=\"group\",v=\"elapsed_ms\" | unwrap v | __error__=\"\" [$__range]) by (group)",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": "{{group}}",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ms",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 47,
-        "w": 8,
-        "h": 4
-      }
-    },
-    {
-      "id": 27,
-      "title": "403·타임아웃 및 보완 출처 결과",
-      "type": "logs",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "{service=\"tritrack-operations\",trigger=~\"${trigger:regex}\"} | json event=\"event\" | event=\"source\"",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "legendFormat": ""
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "noValue": "데이터 없음"
-        },
-        "overrides": []
-      },
-      "options": {},
-      "gridPos": {
-        "x": 0,
-        "y": 51,
-        "w": 24,
-        "h": 8
-      }
+      "description": "261206TT004U_FIX02 · 기존 상세 지표를 필요할 때 펼쳐 본다."
     }
   ],
   "templating": {

@@ -3,7 +3,7 @@ TriTrack Project. (Ai 자동화)
 
 ## 개요
 
-Grafana의 **TriTrack 운영 배치와 API** 대시보드는 운영 실수집, 내부 웹 요청, 외부 공식 출처 요청을 세 구역으로 표시한다. 배치 필터에서 예약·수동을 선택하고 기간을 바꿔 실행 수와 최근 종료를 확인한다.
+Grafana의 **TriTrack 운영 배치와 API** 대시보드는 운영 실수집, 내부 웹 요청, 외부 공식 출처 요청을 세 구역으로 표시한다. 상단 네 카드에서 최근 운영 배치의 대회 성공·실패, 종료 후 경과 시간, 종료 기록 수신 여부를 확인한다. 아래에는 소요 시간 추이와 웹 API 응답시간·느린 요청 비율 그래프가 있다. 예약·수동 필터를 적용하거나 배치·API·외부 출처 상세를 펼쳐 원인을 확인한다.
 
 등록 대회 수집은 기본 요강과 공지를 먼저 읽고 종목별 대회일·코스·참가비·접수기간의 근거를 확인한다. 부족한 항목이 있으면 해당 대회의 승인된 보완 출처를 제한된 횟수로 조회한다.
 
@@ -38,6 +38,9 @@ python -m src.race_web --port 8040 --db "${WEB_DB:?웹 등록 DB 경로 필요}"
 ```mermaid
 flowchart LR
     Run["실수집 · 예약 / 수동"] --> Op["operations.log · KST JSONL"] --> AlloyOps["Alloy"] --> LokiOps["Loki"] --> GrafOps["TriTrack 운영 배치와 API"]
+    GrafOps --> Summary["최근 배치 카드 · 소요 시간 추이"]
+    GrafOps --> ApiCharts["API 평균·p50·p95(ms) / 500ms 초과 비율(%)"]
+    GrafOps --> Details["접힌 배치 · API · 공식 출처 상세"]
     WebAPI["8040 API"] --> Hist["web.prom · 응답시간 히스토그램"] --> Exp["내부 textfile exporter"] --> PromOps["Prometheus"] --> GrafOps
     JBatch["Jenkins 실수집"] --> BatchStore["배치 SQLite"]
     BatchStore -->|"mode=ro · 커밋된 스냅샷"| WebRace["8040 대회관리"]
@@ -390,3 +393,9 @@ docker compose -f infra/monitoring/docker-compose.yml config --quiet
 ```
 
 테스트는 임시 등록 목록·실수집 형식 DB와 가짜 수집기를 사용한다. 격리 스택에서 화면을 재현하려면 빈 Grafana/Loki/Prometheus 저장소만 사용하고 위 테스트의 operations.log를 Alloy 입력에 두 번 이어 쓴다. API 테스트의 web.prom은 먼저 동일 시리즈의 카운터·버킷·합을 0으로 둔 파일을 제공하고 스크레이프 후 실제 테스트 파일로 교체한다. Grafana에서 scheduled를 선택하면 시작과 종료 각 1회, 대상 5건(성공 2, 확인 필요 1, 실패 1, 건너뜀 1)이다. manual에는 잠금 충돌과 대상 0건 완료가 보인다. API 표본은 200·404·500 각 1건이며, 외부 구역에는 기본 출처 403과 타임아웃, 보완 출처 성공이 표시된다.
+
+### FIX02 화면 재현
+
+격리 Grafana에서 **TriTrack 운영 배치와 API**를 열고 시간 범위와 실행 유형을 선택한다. 초기 화면은 카드 4개, 작은 배치 소요 시간 그래프와 API 시계열 2개다. 수집 상태 카드는 선택 기간에 운영 종료 기록이 도착했는지 표시한다. 시작만 있거나 샘플 로그만 있으면 종료 기록 없음으로 표시된다.
+
+같은 5분 구간에서 20·200·600ms 요청을 한 번씩 기록하면 평균은 약 273.3ms, 500ms 초과 비율은 약 33.3%다. 정확히 500ms인 요청은 분자에서 제외된다. 요청 증가가 없는 5분 구간에는 두 그래프 모두 빈 구간이 생긴다. 배치 상세에서 시작·종료·중복과 대상 결과·로그를, API 상세에서 p99·오류율·표본 수·요청률을, 외부 상세에서 공식 출처 403·타임아웃을 확인한다. 운영 반영 전에는 동일 UID `tritrack-operations` 대시보드의 기존 구성을 백업하고 프로비저닝 충돌 여부를 확인한다.
