@@ -77,8 +77,11 @@ def handler(manager, batch_db=None, collector=public_snapshot):
                     target["production"] = results[target["id"]]
                     target["confirmed"] = resolved(target["production"], [h for h in target["history"] if h["mode"] == "manual"])
                 return self.send(200, targets)
+            # 261206TT009U_FIX02: 두 승인 PNG만 고정 로컬 경로로 제공한다.
             asset = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                     "/style.css": ("style.css", "text/css")}.get(self.path)
+                     "/style.css": ("style.css", "text/css"),
+                     "/hero-original-desktop.png": ("hero-original-desktop.png", "image/png"),
+                     "/hero-original-mobile.png": ("hero-original-mobile.png", "image/png")}.get(self.path)
             if asset:
                 return self.send(200, (ASSETS / asset[0]).read_bytes(), asset[1])
             self.send(404, {})
@@ -93,7 +96,7 @@ def handler(manager, batch_db=None, collector=public_snapshot):
                     raise ValueError("요청 크기를 확인하세요.")
                 data = json.loads(self.rfile.read(size))
                 if self.path == "/api/targets":
-                    result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"), data.get("confirmation"))
+                    result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"), data.get("confirmation"), data.get("sport"))
                 elif self.path == "/api/delete":
                     result = manager.delete(data["id"])
                 elif self.path == "/api/refresh":
