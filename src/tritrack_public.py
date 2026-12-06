@@ -4,7 +4,7 @@ from http.client import HTTPException
 import json
 import re
 from urllib.error import HTTPError
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from .cherry_source import DATE, KST, LIST, Page, timestamp, detail_number
 from .tritrack_sources import GuidePage, Pending, FIXTURE, SOURCES, read_public, snapshot
@@ -16,6 +16,12 @@ NEWS = "https://news.seoul.go.kr/culture/archives/532281"
 BOARD = "https://www.hangangmarathon.net/bbs.php?bid=tb_bbs1&mode=&no="
 CLOSING = BOARD.replace("&no=", "&mode=view&no=&no=190")
 PRODUCT = "https://runable.me/product/3804?comp=2955"
+# 261206TT001U_FIX01: 190번 목록 표기 두 가지를 원문 그대로 비교해 빈 키의 위치와 중복 개수를 보존한다.
+CLOSING_HREFS = {
+    form
+    for url in (CLOSING, BOARD + "&mode=view&no=190")
+    for form in (url, "/bbs.php?" + urlsplit(url).query)
+}
 EXTRA = {SEOUL, FESTIVAL, NEWS, BOARD, CLOSING, PRODUCT, LIST}
 
 
@@ -142,7 +148,12 @@ def yang_notices(sources, edition, rows, reason, overrides):
     for href, title in listing.links:
         url = urljoin(BOARD, href)
         title_editions = set(re.findall(r"제(\d+)회", title))
-        reviewed = url == CLOSING and edition == 28 and title.strip() == YangBoardPage.closing_title
+        # 261206TT001U_FIX01: 제28회 마감 제목·190번 주소가 함께 일치할 때만 승인한 상세 GET으로 연결한다.
+        reviewed = edition == 28 and title.strip() == YangBoardPage.closing_title and href in CLOSING_HREFS
+        if reviewed:
+            url = CLOSING
+        elif title.strip() == YangBoardPage.closing_title or url == CLOSING or href in CLOSING_HREFS:
+            continue
         if not (edition and yang_detail(url) and (reviewed or title_editions == {str(edition)})
                 and re.search(r"참가신청|접수", title) and url not in visited):
             continue

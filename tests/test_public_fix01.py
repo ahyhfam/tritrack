@@ -54,3 +54,40 @@ def test_yang_reject_unreviewed_locations(attrs):
     rows = {"하프코스": {}}
     yang_notices(Sources(pages.__getitem__),28,rows,"",{})
     assert rows == {"하프코스": {}}
+
+
+@pytest.mark.parametrize("href", [
+    "/bbs.php?bid=tb_bbs1&mode=&no=&mode=view&no=191",
+    "/bbs.php?bid=tb_bbs2&mode=&no=&mode=view&no=190",
+    "https://other.invalid/bbs.php?bid=tb_bbs1&mode=&no=&mode=view&no=190",
+    "/bbs.php?bid=tb_bbs1&mode=&no=&mode=view&no=190&no=190",
+    "/bbs.php?bid=tb_bbs1&mode=&no=&mode=view&no=190&extra=",
+    "/bbs.php?bid=tb_bbs1&no=&mode=&mode=view&no=190",
+])
+def test_yang_190_rejects_other_forms(href):
+    from src.tritrack_public import BOARD, Sources, YangBoardPage, yang_notices
+
+    pages = {BOARD: f'<a href="{href}">{YangBoardPage.closing_title}</a>'}
+    sources = Sources(pages.__getitem__)
+    rows = {"하프코스": {}}
+    yang_notices(sources, 28, rows, "", {})
+    assert list(sources.results) == [BOARD]
+    assert rows == {"하프코스": {}}
+
+
+def test_yang_two_listings_one_approved_get():
+    from src.tritrack_public import BOARD, CLOSING, Sources, YangBoardPage, yang_notices
+
+    title = YangBoardPage.closing_title
+    actual = "/bbs.php?bid=tb_bbs1&amp;mode=&amp;no=&amp;mode=view&amp;no=190"
+    pages = {BOARD: f'<a href="{actual}">{title}</a><a href="{CLOSING}">{title}</a>',
+             CLOSING: f"제28회 양평이봉주마라톤대회 {title}"}
+    calls = []
+    def read(url):
+        calls.append(url)
+        return pages[url]
+    rows, evidence = {"하프코스": {}}, {}
+    yang_notices(Sources(read), 28, rows, "", evidence)
+    assert calls == [BOARD, CLOSING]
+    assert rows == {"하프코스": {"general_close_text": "4월 30일"}}
+    assert evidence == {"general_close_text": CLOSING}
