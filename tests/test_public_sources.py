@@ -94,12 +94,14 @@ def test_goyang_denied_and_wrong_product():
         calls.append(url)
         if url == guide:
             raise HTTPError(url,403,"",{},None)
+        if url == SOURCES[name][1]:
+            return "공지사항"
         assert url == PRODUCT
         return "다른 대회"
     import pytest
     with pytest.raises(HTTPError) as failure:
         public_snapshot(name, True, read)
-    assert calls == [guide, PRODUCT]
+    assert calls == [guide, SOURCES[name][1], PRODUCT]
     assert failure.value.source_results[0]["status"] == "HTTP 403"
 
 

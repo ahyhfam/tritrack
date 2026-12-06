@@ -14,6 +14,7 @@ from .cherry_source import GUIDE, KST, LIST
 from .tritrack_delivery import PRODUCTION_ID, create_queue, credentials, deliver, retire_legacy_queue
 from .tritrack_sources import Pending, SOURCES
 from .tritrack_public import public_snapshot
+from .race_fields import gaps
 
 APP_ID = 0x54543035
 PAIRS = {pair: name for name, pair in SOURCES.items()}
@@ -84,8 +85,30 @@ def save_edition(db, target, name, edition, rows, reason, guide, at, channel=Non
     day = race_day(rows)
     if not day and previous:
         return
+    stored = {course: dict(row) for course, row in rows.items()}
+    if previous:
+        old = json.loads(previous[0])
+        for course, current in stored.items():
+            prior = old.get(course, {})
+            if not prior or "evidence" not in current:
+                continue
+            evidence = dict(current["evidence"])
+            current["evidence"] = evidence
+            missing = gaps(edition, {course: current}).get(course, set())
+            prior_missing = gaps(edition, {course: prior}).get(course, set())
+            for field in ("fee", "start", "close"):
+                if field not in prior or field in prior_missing:
+                    continue
+                supplement = evidence.get(field, {}).get("reason", "").startswith("보완")
+                conflict = current.get("field_status", {}).get(field) == "근거 불일치"
+                if field in missing or conflict or (supplement and current.get(field) != prior[field]):
+                    current[field] = prior[field]
+                    if field in prior.get("evidence", {}):
+                        evidence[field] = prior["evidence"][field]
+                    current["field_status"] = dict(current.get("field_status", {}))
+                    current["field_status"][field] = "확인 필요 · 마지막 확정값 유지"
     db.execute("""INSERT INTO editions VALUES(?,?,?) ON CONFLICT(target,edition)
-                  DO UPDATE SET details=excluded.details""", (target, edition, encode(rows)))
+                  DO UPDATE SET details=excluded.details""", (target, edition, encode(stored)))
     # 261205TT005U_FIX01: 이미 지난 회차는 당일 시각까지 확인해 알림에서 제외한다.
     if not day or all(datetime.fromisoformat(row["race"]) <= datetime.fromisoformat(at) for row in rows.values()):
         return
