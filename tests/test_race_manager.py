@@ -199,3 +199,25 @@ def test_legacy_registry_keeps_ids_and_history(tmp_path):
     [old] = app.view()
     assert old["id"] == 7 and old["history"][0]["at"] == "2026-12-05"
     assert Manager(path).view() == [old]
+
+
+def test_sport_migration_and_collection_identity(tmp_path):
+    from contextlib import closing
+
+    path = tmp_path / "registry.sqlite"
+    manager = Manager(path)
+    target = manager.save("트레일 러닝 대회", GUIDE, LIST, True)
+    manager.refresh([target], token())
+    with closing(manager.connect()) as db, db:
+        db.execute("ALTER TABLE targets DROP COLUMN sport")
+        enrollment = tuple(db.execute("SELECT * FROM enrollment").fetchone())
+    manager = Manager(path)
+    before = manager.view()[0]
+    assert before["sport"] is None
+    assert before["history"]
+    manager.save(before["name"], GUIDE, LIST, True, target, sport="트레일 러닝")
+    assert manager.view()[0] == {**before, "sport": "트레일 러닝"}
+    with closing(manager.connect()) as db:
+        assert tuple(db.execute("SELECT * FROM enrollment").fetchone()) == enrollment
+    with pytest.raises(ValueError):
+        manager.save(before["name"], GUIDE, LIST, True, target, sport="사이클")

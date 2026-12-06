@@ -49,6 +49,7 @@ def main():
                 new_name,(guide,notice)=registered[-1]
                 for field,value in (("name",new_name),("guide",guide),("notice",notice)):
                     page.locator(f"#editor input[name={field}]").fill(value)
+                page.locator("[name=sport]").select_option("마라톤")
                 page.locator("#save").click()
                 new_pick=page.get_by_role("checkbox",name=new_name+" 선택")
                 expect(new_pick).to_be_enabled()
@@ -60,10 +61,49 @@ def main():
                 page.locator("#refresh").click()
                 expect(page.locator("#observations")).to_contain_text("기존값 없음")
                 page.locator("#cancelPreview").click()
-                new_pick.uncheck()
-                for width in (1280,375):
+                page.get_by_role("button",name="트레일 러닝",exact=True).click()
+                expect(new_pick).to_have_count(0)
+                expect(page.locator("#refresh")).to_be_disabled()
+                page.get_by_role("button",name="마라톤",exact=True).click()
+                expect(new_pick).not_to_be_checked()
+                expect(page.locator("#rows tr")).to_have_count(1)
+                page.get_by_role("button",name="전체",exact=True).click()
+                assert page.locator("#filter button").all_text_contents() == [
+                    "전체","마라톤","트라이애슬론","수영","트레일 러닝","기타"]
+
+                for width in (1280,768,375):
                     page.set_viewport_size(dict(width=width,height=800))
                     expect(page.locator("#rows tr")).to_have_count(5)
+                    expect(page.locator("footer")).to_contain_text("© TriTrack")
+                    expect(page.get_by_role("button",name="전체",exact=True)).to_have_attribute("aria-pressed","true")
+                    # 261206TT009U_FIX02: 너비별 승인 원본과 이미지 비율 및 헤더 링크를 검사한다.
+                    hero=page.locator(".masthead img")
+                    endpoint="/hero-original-desktop.png" if width > 540 else "/hero-original-mobile.png"
+                    expect(hero).to_have_js_property("complete",True)
+                    assert hero.evaluate("e=>new URL(e.currentSrc).pathname")==endpoint
+                    assert hero.evaluate("e=>e.naturalWidth>0 && Math.abs(e.width/e.height-e.naturalWidth/e.naturalHeight)<.09")
+                    expect(page.locator(".masthead .brand")).to_have_attribute("href","#dashboard")
+                    if width == 375:
+                        assert page.locator("#filter button").evaluate_all("chips=>new Set(chips.map(c=>c.offsetTop)).size") == 2
+                    page.locator("#filter button").first.focus()
+                    page.keyboard.press("Tab")
+                    focused=page.locator(":focus")
+                    assert focused.evaluate("e=>getComputedStyle(e).outlineStyle")== "solid"
+                    for locator in (".badge", ".enrollment", "#save"):
+                        ratio=page.locator(locator).first.evaluate(r"""e => {
+                            const luminance = color => color.match(/\d+/g).slice(0,3)
+                                .map(v => v/255).map(v => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4)
+                                .reduce((sum,n,i) => sum + n*[.2126,.7152,.0722][i], 0);
+                            const style=getComputedStyle(e);
+                            const a=luminance(style.color), b=luminance(style.backgroundColor);
+                            return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+                        }""")
+                        assert ratio >= 4.5, (locator,ratio)
+                    if width <= 768:
+                        assert page.locator("#rows input").first.bounding_box()["width"] == 22
+                        box=page.locator("#rows .pick-area").first.bounding_box()
+                        assert box["width"] >= 44 and box["height"] >= 44
+                    assert page.locator(".registry thead").is_visible() == (width > 800)
                     for name in SOURCES:
                         page.get_by_role("link",name=name,exact=True).click()
                         expect(page.locator("#details h2")).to_have_text(name)
@@ -131,12 +171,18 @@ def main():
                 page.locator("#save").click()
                 expect(page.locator("#message")).to_contain_text("이미 등록")
                 expect(fields.first).to_have_value(next(iter(SOURCES)))
+                page.once("dialog",lambda d:d.dismiss())
+                page.locator("#remove").click()
+                expect(page.get_by_role("link",name="수정한 대회")).to_be_visible()
+                page.once("dialog",lambda d:d.accept())
+                page.locator("#remove").click()
+                expect(page.get_by_role("link",name="수정한 대회")).to_have_count(0)
                 assert not errors, errors
                 browser.close()
             finally:
                 server.shutdown()
                 thread.join()
-    print("Chromium 1280px / 375px · 목록, 5개 상세, 선택 조회·취소, Dashboard, 등록·수정·실패 통과")
+    print("Chromium 1280px / 768px / 375px · 목록, 5개 상세, 선택 조회·취소, Dashboard, 등록·수정·실패 통과")
 
 
 if __name__ == "__main__":

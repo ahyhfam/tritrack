@@ -55,6 +55,8 @@ class Manager:
                 if old and "UNIQUE(guide,notice)" not in old[0]:
                     db.execute("INSERT INTO targets SELECT id,name,guide,notice,active FROM targets_old")
                     db.execute("DROP TABLE targets_old")
+                if "sport" not in {col[1] for col in db.execute("PRAGMA table_info(targets)")}:
+                    db.execute("ALTER TABLE targets ADD COLUMN sport TEXT")
                 from .race_enrollment import install
                 install(db)
             db.executescript("""
@@ -89,7 +91,9 @@ class Manager:
             return url._replace(netloc=netloc).geturl()
         return canonical(guide), canonical(notice)
 
-    def save(self, name, guide, notice, active, target=None, confirmation=None):
+    def save(self, name, guide, notice, active, target=None, confirmation=None, sport=None):
+        if sport is not None and sport not in ("", "마라톤", "트라이애슬론", "수영", "트레일 러닝", "기타"):
+            raise ValueError("종목을 확인하세요.")
         if not isinstance(name, str) or not name.strip() or type(active) is not bool:
             raise ValueError("대회명과 활성 상태를 확인하세요.")
         proposed = self.source(guide, notice)
@@ -126,7 +130,7 @@ class Manager:
                     raise ValueError("변경안을 다시 확인하세요.")
                 if db.execute("SELECT 1 FROM targets WHERE id!=? AND guide=? AND notice=?", (target,*proposed)).fetchone():
                     raise ValueError("이미 등록된 수집 원본입니다.")
-                db.execute("UPDATE targets SET name=?,guide=?,notice=?,active=? WHERE id=?", (*values,target))
+                db.execute("UPDATE targets SET name=?,guide=?,notice=?,active=?,sport=COALESCE(?,sport) WHERE id=?", (*values,sport,target))
                 return target
             if any((r["guide"], r["notice"]) == proposed for r in entries):
                 raise ValueError("이미 등록된 수집 원본입니다.")
@@ -135,10 +139,10 @@ class Manager:
             if deleted:
                 new_id = deleted[0]
                 db.execute("DELETE FROM enrollment_deleted WHERE target=?", (new_id,))
-                db.execute("UPDATE targets SET name=?,active=? WHERE id=?", (values[0],active,new_id))
+                db.execute("UPDATE targets SET name=?,active=?,sport=? WHERE id=?", (values[0],active,sport,new_id))
                 return new_id
             new_id = db.execute("SELECT COALESCE(MAX(target),0)+1 FROM enrollment").fetchone()[0]
-            db.execute("INSERT INTO targets(id,name,guide,notice,active) VALUES(?,?,?,?,?)", (new_id,*values))
+            db.execute("INSERT INTO targets(id,name,guide,notice,active,sport) VALUES(?,?,?,?,?,?)", (new_id,*values,sport))
             return new_id
 
     def delete(self, target):

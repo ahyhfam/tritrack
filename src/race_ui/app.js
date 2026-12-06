@@ -31,7 +31,23 @@ async function api(path, body) {
   const res = await fetch(path, body === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const data=await res.json(); if(!res.ok && !data.change) throw Error(data.error || "요청 실패"); return data;
 }
+let selectedSport = "";
+for (const sport of ["","마라톤","트라이애슬론","수영","트레일 러닝","기타"]) {
+  const chip = el("button", sport || "전체");
+  chip.type = "button";
+  chip.value = sport;
+  chip.onclick = () => {
+    selectedSport = sport;
+    render();
+  };
+  $("filter").append(chip);
+  if (sport) $("editor").elements.sport.add(new Option(sport,sport));
+}
 function controls() {
+  for (const chip of $("filter").children) {
+    chip.disabled = busy;
+    chip.setAttribute("aria-pressed", String(chip.value === selectedSport));
+  }
   $("refresh").disabled=busy || !checked.size;
   $("save").disabled=busy;
 }
@@ -40,15 +56,18 @@ function enrollment(t) {
   return ["예약 "+e.state,e.reason].filter(Boolean).join(" · ");
 }
 function render() {
-  $("rows").replaceChildren(); $("empty").hidden=!!targets.length; $("count").textContent=targets.length;
-  for (const t of targets) {
+  const visible=targets.filter(t=>!selectedSport || t.sport===selectedSport);
+  const ids=new Set(visible.map(t=>t.id));
+  for (const id of checked) if (!ids.has(id)) checked.delete(id);
+  $("rows").replaceChildren(); $("empty").hidden=!!visible.length; $("count").textContent=visible.length;
+  for (const t of visible) {
     const row=el("tr"), pick=el("input"); pick.type="checkbox"; pick.setAttribute("aria-label",t.name+" 선택");
     if (!t.active || !t.supported) checked.delete(t.id);
     pick.disabled=busy || !t.active || !t.supported; pick.checked=checked.has(t.id);
     pick.onchange=()=>{
       const original=targets.find(target=>target.id===current);
       const form=$("editor"), f=form.elements;
-      const dirty=["name","guide","notice"].some(k=>f[k].value!==(original?.[k] ?? "")) ||
+      const dirty=["name","guide","notice","sport"].some(k=>f[k].value!==(original?.[k] ?? "")) ||
         f.active.checked!==Boolean(original?.active ?? true);
       if(dirty && !window.confirm("저장하지 않은 입력을 지우고 대회를 선택할까요?")){
         pick.checked=checked.has(t.id);
@@ -59,16 +78,21 @@ function render() {
       controls();
     };
     const name=el("a",t.name); name.href="#manage";
-    name.onclick=e=>{e.preventDefault();edit(t);};
+    name.onclick=e=>{
+      e.preventDefault();
+      edit(t);
+      $("details").focus();
+    };
     const first=el("td"), title=el("td"), last=el("td");
-    first.append(pick); title.append(name);
+    const hit = el("label"); hit.className="pick-area"; hit.append(pick); first.append(hit); title.append(name);
     const h=t.history[0];
     last.textContent=!t.active?"비활성 · 선택 불가":!t.supported?"수집 미지원":h?(labels[h.status] || h.status):"검증 전";
     if (!t.supported) last.append(el("small","연결된 수집기 없음"));
     if (h) last.append(el("small",displayTime(h.at)+" · "+modeName(h.mode)));
-    const production=el("td","최근 수집 "+t.production.status);
+    const production=el("td");
+    const result=el("span","최근 수집 "+t.production.status); result.className="badge"; production.append(result);
     production.append(el("small",t.confirmed.edition ? "마지막 확정 "+t.confirmed.edition+"회차" : "마지막 확정값 없음"));
-    production.prepend(el("small",enrollment(t)));
+    const scheduled=el("span",enrollment(t)); scheduled.className="badge enrollment"; production.prepend(scheduled);
     production.append(el("small",[t.production.at && displayTime(t.production.at), t.production.reason].filter(Boolean).join(" · ")));
     row.append(first,title,el("td",t.active?"활성":"비활성"),last,production); $("rows").append(row);
   }
@@ -77,7 +101,7 @@ function render() {
 function edit(t) {
   current=t.id; const f=$("editor").elements;
   for(const k of ["name","guide","notice"]) f[k].value=t[k];
-  f.active.checked=!!t.active; $("formTitle").textContent="대회 수정"; $("save").textContent="저장"; $("reset").hidden=false;$("remove").hidden=false;
+  f.sport.value=t.sport || ""; f.active.checked=!!t.active; $("formTitle").textContent="대회 수정"; $("save").textContent="저장"; $("reset").hidden=false;$("remove").hidden=false;
   details(t);
 }
 function courseTable(box, rows) {
@@ -187,7 +211,7 @@ $("editor").onreset=()=>{current=null;$("formTitle").textContent="대회 등록"
 $("editor").onsubmit=async e=>{
   e.preventDefault();const f=e.target.elements;
   try {
-    const draft={id:current,name:f.name.value,guide:f.guide.value,notice:f.notice.value,active:f.active.checked};
+    const draft={id:current,name:f.name.value,guide:f.guide.value,notice:f.notice.value,sport:f.sport.value,active:f.active.checked};
     let r=await api("/api/targets",draft);
     // 261205TT004C_FIX01: 서버가 식별한 원본 차이를 표시하고 명시적 확인 후 새 등록을 요청한다.
     if(r.change){
