@@ -4,7 +4,7 @@ import re
 from urllib.request import build_opener
 
 from .cherry import FIXTURE, fixture_reader
-from .cherry_source import DATE, GUIDE, LIST, NoRedirect, Page, collect, timestamp
+from .cherry_source import DATE, GUIDE, LIST, NoRedirect, Page, collect, detail_number, timestamp
 
 SOURCES = {
     "경주벚꽃마라톤": ("https://cherrymarathon.co.kr/info/index01.php", "https://cherrymarathon.co.kr/community/index01.php"),
@@ -17,13 +17,21 @@ APPROVED = {url for pair in SOURCES.values() for url in pair}
 
 
 def read_public(url):
-    if url not in APPROVED:
+    from .tritrack_public import EXTRA, yang_detail
+    if url not in APPROVED | EXTRA and not detail_number(url) and not yang_detail(url):
         raise ValueError("허용 주소")
     with build_opener(NoRedirect()).open(url, timeout=8) as response:
         body = response.read(2_000_001)
         if len(body) > 2_000_000:
             raise ValueError("응답 크기")
-        return body.decode(response.headers.get_content_charset() or "utf-8")
+        charset = response.headers.get_content_charset()
+        if not charset:
+            meta = re.search(br"charset=[\s\x22\x27]*([a-zA-Z0-9_-]+)", body[:4096], re.I)
+            charset = meta[1].decode("ascii") if meta else "utf-8"
+        try:
+            return body.decode(charset)
+        except LookupError as exc:
+            raise ValueError("본문 인코딩 확인 필요") from exc
 
 
 # 261205TT005U_FIX02: 요강의 링크 제목은 본문 회차·대회일의 근거에서 제외한다.
@@ -47,12 +55,16 @@ def guide_edition(pattern, guide, titles):
 def snapshot(name, live, read=read_public):
     guide, notice = SOURCES[name]
     if name == "경주벚꽃마라톤":
+        details = []
         def cherry_page(url):
             if url not in (GUIDE, LIST):
-                raise Pending("허용 목록 밖의 상세 공지 확인 필요")
-            return read(guide if url == GUIDE else notice)
-        edition, rows, issues = collect(cherry_page if live else fixture_reader(FIXTURE))
-        return edition, rows, "종목 일정 확인 필요" if any(issues.values()) else ""
+                if not detail_number(url) or len(details) >= 3:
+                    raise Pending("공지 상세 범위 또는 건수 확인 필요")
+                details.append(url)
+                return read(url)
+            return read(guide if url == GUIDE else LIST)
+        edition, rows, issues = collect(cherry_page if live else fixture_reader(FIXTURE), "접수|참가비|일정")
+        return (None if any(issues.values()) else edition), rows, "종목 일정 근거 불일치" if any(issues.values()) else ""
     if live:
         guide_parser = GuidePage if name in ("서울하프마라톤", "양평마라톤") else Page
         guide_text = guide_parser(read(guide)).text

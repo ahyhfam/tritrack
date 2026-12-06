@@ -9,8 +9,8 @@ from src.tritrack_sources import snapshot
 def test_fixtures_and_errors():
     db = sqlite3.connect(":memory:")
     setup(db, "fixture", None)
-    batch(db, False)
-    batch(db, False)
+    batch(db, False, snapshot)
+    batch(db, False, snapshot)
     view = report(db)
     assert [r["status"] for r in view["targets"]] == ["성공","실패","확인 필요","확인 필요","확인 필요"]
     assert len(view["previews"]) == 1
