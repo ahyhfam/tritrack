@@ -1,0 +1,8 @@
+apiVersion: 1
+providers:
+  - name: TriTrack
+    type: file
+    folder: TriTrack
+    disableDeletion: true
+    options:
+      path: /etc/tritrack-dashboards

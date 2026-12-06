@@ -3,6 +3,10 @@ TriTrack Project. (Ai 자동화)
 
 ## 개요
 
+Jenkins 수집 작업은 직접 빌드 원인으로 예약·수동을 구분하고, 결과 JSON을 비공개 파일에 원자적으로 저장할 수 있다.
+
+Grafana의 **TriTrack 운영 배치와 API** 대시보드는 운영 실수집, 내부 웹 요청, 외부 공식 출처 요청을 세 구역으로 표시한다. 상단 네 카드에서 최근 운영 배치의 대회 성공·실패, 종료 후 경과 시간, 종료 기록 수신 여부를 확인한다. 아래에는 소요 시간 추이와 웹 API 응답시간·느린 요청 비율 그래프가 있다. 예약·수동 필터를 적용하거나 배치·API·외부 출처 상세를 펼쳐 원인을 확인한다.
+
 등록 대회 수집은 기본 요강과 공지를 먼저 읽고 종목별 대회일·코스·참가비·접수기간의 근거를 확인한다. 부족한 항목이 있으면 해당 대회의 승인된 보완 출처를 제한된 횟수로 조회한다.
 
 수동 등록 대회 배치는 요강, 같은 회차 공지 상세, 고정된 공식 보완 출처를 대조한다. 서울하프는 공동 주최 측의 명시 회차와 양쪽 요강의 행사 근거·일시를 확인하고, 양평은 공식 게시판의 검토된 마감 게시물을 회차·제목으로 대조한다. `--show` 결과에서 대상별 sources와 종목별 evidence로 URL·KST 조회 시각을 확인한다.
@@ -35,6 +39,13 @@ python -m src.race_web --port 8040 --db "${WEB_DB:?웹 등록 DB 경로 필요}"
 
 ```mermaid
 flowchart LR
+    Causes["Jenkins 직접 빌드 원인"] --> Run
+    Run --> Validate["비공개 임시 JSON 검증"] --> Latest["latest-result.json"]
+    Run["실수집 · 예약 / 수동"] --> Op["operations.log · KST JSONL"] --> AlloyOps["Alloy"] --> LokiOps["Loki"] --> GrafOps["TriTrack 운영 배치와 API"]
+    GrafOps --> Summary["최근 배치 카드 · 소요 시간 추이"]
+    GrafOps --> ApiCharts["API 평균·p50·p95(ms) / 500ms 초과 비율(%)"]
+    GrafOps --> Details["접힌 배치 · API · 공식 출처 상세"]
+    WebAPI["8040 API"] --> Hist["web.prom · 응답시간 히스토그램"] --> Exp["내부 textfile exporter"] --> PromOps["Prometheus"] --> GrafOps
     JBatch["Jenkins 실수집"] --> BatchStore["배치 SQLite"]
     BatchStore -->|"mode=ro · 커밋된 스냅샷"| WebRace["8040 대회관리"]
     WebRace <-->|"등록·수동 이력"| WebStore["웹 전용 SQLite"]
@@ -366,3 +377,58 @@ flowchart TD
 - 경주 상세 최대 3건, 양평 게시판·상세 합계 최대 4건, 서울하프 공동 주최 요강 1건, 쉬엄쉬엄 모집·요강 합계 2건, 고양 공식 접수처 1건이다. 한 배치에서 같은 주소의 응답과 실패를 기억한다.
 
 기본 fixture 검증은 `python -m src.tritrack --db "$FIXTURE_DB"`를 두 번 실행한 뒤 같은 경로에서 `--show`로 확인한다. 조건별 요청 수와 보완 범위는 `python -m pytest -q tests/test_conditional_sources.py`로 재현한다.
+
+## 운영 배치와 API 대시보드
+
+신규 운영 배치·API 대시보드 UID는 `tritrack-ops-api`다. 기존 Grafana 대시보드 UID `tritrack-operations`를 교체하지 않는다.
+
+배치와 웹에서 `TRITRACK_TELEMETRY_DIR`에 monitoring Compose의 호스트 로그 디렉터리를 지정한다. 기본은 현재 디렉터리의 `logs`이다. 두 프로세스에는 쓰기 권한이, Alloy와 textfile exporter에는 디렉터리 탐색·읽기 권한이 필요하다. 인스턴스당 8040 웹 프로세스 하나가 파일 하나를 원자적으로 갱신한다. exporter에는 호스트 공개 포트가 없다. 대시보드와 공급자 설정은 `infra/monitoring/dashboards/operations.json`과 `dashboard-provider.yml`에 있다.
+
+- Jenkins 수집 작업에서는 아래 FIX01의 직접 빌드 원인 전달 방식을 사용한다. 독립 CLI의 기존 `--trigger` 옵션과 기본값 manual도 유지한다. 예약 모드의 표준 출력에는 수집 보고서를 남기지 않는다. 수동 모드의 기존 JSON 보고서는 터미널 조회용이므로 수집 로그에 리디렉션하지 않는다. `--show`, 가져오기, fixture와 샘플은 운영 실행 수에 포함되지 않는다.
+- `operations.log`에는 KST 시각, 생성된 실행 ID, 실행 유형, 이벤트가 한 줄씩 기록된다. 시작·종료 횟수는 선택 기간의 서로 다른 실행 ID 개수이다. 잠금 충돌은 별도 이벤트로 기록한다. 시작만 있는 경우 실행 중 또는 비정상 중단일 수 있다. 대상 결과는 실행 내 순번으로 연결한다. 종료 상태가 completed여도 일부 대상은 실패할 수 있다. 전송 실패·불명확은 delivery_error, 종료 전 예외는 failed로 남긴다. 대상 0건 완료, 대상별 정상 빈 결과(empty), 조회 기간 내 기록 없음은 별도로 표시된다.
+- 내부 API의 누적 요청 수는 웹 프로세스 시작 이후 건수, 요청률은 초당 건수, 4xx·5xx 비율은 최근 5분 요청 중 백분율이다. 지연은 요청 파싱 후 DB 조회부터 응답 생성·쓰기까지 측정한다. 원본 버킷 단위는 초이고 화면에서 ms로 변환한다. p50/p95/p99는 버킷에서 추정한다. 최근 5분 표본 수도 스크레이프 간 증가량 추정치라 소수가 될 수 있다. 트래픽이 없으면 지연과 오류율을 산출하지 않는다. exporter 장애는 Prometheus Targets의 tritrack-web 상태를 확인한다. 웹이 중지되면 마지막 파일이 남으므로 무트래픽만으로 웹 가동 여부를 판단할 수 없다.
+- 외부 출처의 요청 수와 평균 지연(ms)은 운영 배치의 실제 읽기 시도에서 집계한다. primary/supplement 그룹의 forbidden(403), timeout, ok를 같은 실행 ID·순번으로 대조한다. 로그에는 대상명·주소·헤더·본문을 기록하지 않는다. 실행 ID는 Loki 조회 때만 파싱한다.
+
+### 격리 검증
+
+```bash
+scratch=$(mktemp -d)
+TRITRACK_TELEMETRY_DIR="$scratch/logs" python -m pytest -q
+python -m pytest -q tests/test_observability.py --basetemp="$scratch/cases"
+docker compose -f infra/monitoring/docker-compose.yml config --quiet
+```
+
+테스트는 임시 등록 목록·실수집 형식 DB와 가짜 수집기를 사용한다. 격리 스택에서 화면을 재현하려면 빈 Grafana/Loki/Prometheus 저장소만 사용하고 위 테스트의 operations.log를 Alloy 입력에 두 번 이어 쓴다. API 테스트의 web.prom은 먼저 동일 시리즈의 카운터·버킷·합을 0으로 둔 파일을 제공하고 스크레이프 후 실제 테스트 파일로 교체한다. Grafana에서 scheduled를 선택하면 시작과 종료 각 1회, 대상 5건(성공 2, 확인 필요 1, 실패 1, 건너뜀 1)이다. manual에는 잠금 충돌과 대상 0건 완료가 보인다. API 표본은 200·404·500 각 1건이며, 외부 구역에는 기본 출처 403과 타임아웃, 보완 출처 성공이 표시된다.
+
+### FIX02 화면 재현
+
+격리 Grafana에서 **TriTrack 운영 배치와 API**를 열고 시간 범위와 실행 유형을 선택한다. 초기 화면은 카드 4개, 작은 배치 소요 시간 그래프와 API 시계열 2개다. 수집 상태 카드는 선택 기간에 운영 종료 기록이 도착했는지 표시한다. 시작만 있거나 샘플 로그만 있으면 종료 기록 없음으로 표시된다.
+
+같은 5분 구간에서 20·200·600ms 요청을 한 번씩 기록하면 평균은 약 273.3ms, 500ms 초과 비율은 약 33.3%다. 정확히 500ms인 요청은 분자에서 제외된다. 요청 증가가 없는 5분 구간에는 두 그래프 모두 빈 구간이 생긴다. 배치 상세에서 시작·종료·중복과 대상 결과·로그를, API 상세에서 p99·오류율·표본 수·요청률을, 외부 상세에서 공식 출처 403·타임아웃을 확인한다. 운영 반영 전에는 동일 UID `tritrack-operations` 대시보드의 기존 구성을 백업하고 프로비저닝 충돌 여부를 확인한다.
+
+### FIX01 Jenkins 결과 파일 이행
+
+기존 KST 09·14·19시 작업의 수집 단계만 다음 방식으로 이행한다. 기존 배치 계정, 작업 잠금, 자격 증명과 승인된 Slack 옵션은 그대로 사용한다. 먼저 기존 결과 파일을 백업하고, 작업 계정만 접근할 수 있는 결과 디렉터리를 지정한다. 결과 파일은 체크아웃·Jenkins 아티팩트·Alloy 수집 디렉터리 밖에 둔다.
+
+기존 stdout 임시 파일 리디렉션과 후속 JSON 검사·이동을 한꺼번에 파일 옵션으로 교체한다. 새 CLI가 동일 디렉터리의 0600 임시 파일에 기록하고 다시 읽어 `targets`, `previews`, `deliveries` 목록을 검증한 뒤, 잠금을 풀기 전에 `latest-result.json`을 교체한다. 기존 리디렉션이나 후속 이동을 함께 실행하면 빈 stdout으로 올바른 파일을 덮을 수 있다.
+
+다음은 기존 수집 Pipeline 단계에 넣을 예시다. `BATCH_PYTHON`, `BATCH_DB`, `RESULT_DIR`은 현재 작업의 가상환경 Python·배치 DB·비공개 결과 디렉터리를 가리킨다. 이미 사용하던 승인된 배치 옵션이 있다면 같은 명령에 유지한다.
+
+```groovy
+script {
+    // 261206TT004U_FIX01: 상위 작업이나 설명 문구 대신 현재 빌드의 직접 원인 클래스만 넘긴다.
+    def causes = currentBuild.getBuildCauses().collect { it._class }.join(',')
+    withEnv(["TRITRACK_BUILD_CAUSES=${causes}"]) {
+        sh '''
+            set +x
+            "$BATCH_PYTHON" -m src.tritrack --live --production-db "$BATCH_DB" \
+                --jenkins-causes "$TRITRACK_BUILD_CAUSES" \
+                --report-file "$RESULT_DIR/latest-result.json"
+        '''
+    }
+}
+```
+
+직접 원인이 TimerTriggerCause뿐일 때 scheduled, UI 실행·혼합·기타 원인은 manual로 남는다. 프로세스 실패·발송 미완료·빈 파일·유효하지 않은 JSON은 이전 파일을 유지한다. 정상 종료한 대상 0건은 새 보고서로 교체한다. 일부 대회의 실패를 처리하고 배치가 정상 종료했다면 대상별 실패도 새 보고서의 일부다. 파일 본문을 콘솔에 출력하거나 보관 아티팩트에 추가하지 않는다. 파일 옵션 없는 수동 실행과 `--show`는 기존 JSON stdout을 제공한다.
+
+격리 재현은 `python -m pytest -q tests/test_jenkins_report.py`로 실행한다. 임시 DB의 합성 대상 5개로 타이머·UI·혼합 원인, 비공개 파일, 로그·콘솔 비노출, 정상 0건 교체 및 손상·실패 시 이전 파일 보존을 확인한다.

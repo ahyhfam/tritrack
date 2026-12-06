@@ -5,6 +5,7 @@ import os
 import re
 
 from .cherry_source import KST
+from .observability import current_run
 
 PRODUCTION_ID = 0x54543036
 
@@ -50,6 +51,10 @@ def deliver(db, channel, token, transport):
             result = transport(channel, json.loads(message), token)
         except Exception:
             result = "unknown"
+        run = current_run.get()
+        if run and result != "success":
+            run.delivery_failed = True
+            run.emit("delivery_error", outcome="failed" if result == "failed" else "unknown")
         if result in ("success", "failed"):
             with db:
                 db.execute("UPDATE deliveries SET outcome=? WHERE event_id=?", (result, event_id))

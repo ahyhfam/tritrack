@@ -4,3 +4,7 @@ scrape_configs:
     scrape_interval: 5s
     static_configs:
       - targets: ['pushgateway:9091']
+  - job_name: tritrack-web
+    scrape_interval: 5s
+    static_configs:
+      - targets: ['web-metrics:9100']

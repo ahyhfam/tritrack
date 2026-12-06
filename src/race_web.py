@@ -2,6 +2,9 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from time import monotonic
+
+from .observability import WebMetrics
 from pathlib import Path
 
 from .cherry import FIXTURE
@@ -12,7 +15,37 @@ ASSETS = Path(__file__).with_name("race_ui")
 
 
 def handler(manager, batch_db=None):
+    metrics = WebMetrics()
+
     class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            # The default access log contains the raw request target.
+            pass
+
+        def handle_one_request(self):
+            self.status = 500
+            self.started = None
+            try:
+                super().handle_one_request()
+            finally:
+                if self.started is not None:
+                    route = self.path.partition("?")[0]
+                    if route.startswith("/api/"):
+                        if route not in ("/api/targets", "/api/refresh"):
+                            route = "/api/other"
+                        method = self.command if self.command in ("GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS") else "OTHER"
+                        metrics.observe(route, method, self.status, monotonic()-self.started)
+
+        def parse_request(self):
+            valid = super().parse_request()
+            if valid:
+                self.started = monotonic()
+            return valid
+
+        def send_response(self, code, message=None):
+            self.status = code
+            super().send_response(code, message)
+
         def send(self, status, content, mime="application/json"):
             body = content if isinstance(content, bytes) else json.dumps(content, ensure_ascii=False).encode()
             self.send_response(status)
@@ -28,6 +61,12 @@ def handler(manager, batch_db=None):
                                                  f"localhost:{self.server.server_port}")
 
         def do_GET(self):
+            try:
+                self.get()
+            except Exception:
+                self.send(500, {"error": "조회 실패"})
+
+        def get(self):
             if not self.local():
                 return self.send(403, {})
             if self.path == "/api/targets":
@@ -64,6 +103,8 @@ def handler(manager, batch_db=None):
                 return self.send(409, {"error": str(exc)})
             except (ValueError, TypeError, KeyError, AttributeError) as exc:
                 return self.send(400, {"error": str(exc)})
+            except Exception:
+                return self.send(500, {"error": "처리 실패"})
             self.send(200, {"result": result})
     return Handler
 
