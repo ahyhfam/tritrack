@@ -125,7 +125,7 @@ def read_guide(html):
     return int(identity[1]) if identity else None, rows
 
 
-def collect(load):
+def collect(load, notice_terms="접수|참가비"):
     guide = read_guide(load(GUIDE))
     if guide is None:
         return None, {}, {}
@@ -145,7 +145,7 @@ def collect(load):
     relevant = {}
     for href, title in listing.links:
         m = re.search(EDITION, title)
-        if m and int(m[1]) == edition and re.search("접수|참가비", title):
+        if m and int(m[1]) == edition and re.search(notice_terms, title):
             url = urljoin(LIST, href)
             if not detail_number(url):
                 raise ValueError("공지 상세 링크 형식 변경")

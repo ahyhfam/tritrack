@@ -12,7 +12,8 @@ from urllib.error import HTTPError
 
 from .cherry_source import GUIDE, KST, LIST
 from .tritrack_delivery import PRODUCTION_ID, create_queue, credentials, deliver, retire_legacy_queue
-from .tritrack_sources import Pending, SOURCES, snapshot
+from .tritrack_sources import Pending, SOURCES
+from .tritrack_public import public_snapshot
 
 APP_ID = 0x54543035
 PAIRS = {pair: name for name, pair in SOURCES.items()}
@@ -99,10 +100,17 @@ def save_edition(db, target, name, edition, rows, reason, guide, at, channel=Non
         preview(db, "[테스트] 대회일 변경", channel, **fields, 변경=f"{old_day} → {day}")
 
 
-def batch(db, live, collector=snapshot, now=None, channel=None):
+def record_checks(db, target, checks):
+    db.executemany("INSERT OR REPLACE INTO source_checks VALUES(?,?,?,?)",
+                   [(target, item["url"], item["at"], item.get("comparison", item["status"])) for item in checks])
+
+
+def batch(db, live, collector=public_snapshot, now=None, channel=None):
     run_id = str(uuid4())
     at = (now or datetime.now(KST)).astimezone(KST).isoformat()
     with db:
+        db.execute("""CREATE TABLE IF NOT EXISTS source_checks(
+            target INTEGER, url TEXT, at TEXT, status TEXT, PRIMARY KEY(target,url))""")
         previous_run = db.execute("SELECT running FROM settings").fetchone()[0]
         if previous_run:
             preview(db, "[테스트] 배치 오류", channel if previous_run == channel else None, 상태="이전 배치 중단", 실행ID=run_id, 발생시각=at, 단계="중단 감지", 원인="이전 실행 미완료")
@@ -117,14 +125,15 @@ def batch(db, live, collector=snapshot, now=None, channel=None):
         stage = "수집"
         try:
             try:
-                edition, rows, reason = collector(adapter, live)
+                edition, rows, reason, *checks = collector(adapter, live)
             except Pending as exc:
-                edition, rows, reason = None, {}, str(exc)
+                edition, rows, reason, checks = None, {}, str(exc), [getattr(exc, "source_results", [])]
             with db:
                 db.execute("DELETE FROM faults WHERE target=? AND stage=?", (target, stage))
             stage = "저장"
             with db:
                 # 261205TT005U_FIX01: 회차 저장과 알림을 같은 트랜잭션으로 처리한다.
+                record_checks(db, target, checks[0] if checks else [])
                 save_edition(db, target, adapter, edition, rows, reason, guide, at, channel)
                 db.execute("UPDATE targets SET status=?,at=?,reason=?,observed=? WHERE id=?",
                            ("확인 필요" if reason else "성공", at, reason or ("" if rows else "0건"), encode(rows), target))
@@ -132,6 +141,7 @@ def batch(db, live, collector=snapshot, now=None, channel=None):
         except (OSError, HTTPException, ValueError, sqlite3.Error) as exc:
             kind = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
             with db:
+                record_checks(db, target, getattr(exc, "source_results", []))
                 fresh = db.execute("INSERT OR IGNORE INTO faults VALUES(?,?,?)", (target, stage, kind)).rowcount
                 if fresh:
                     db.execute("INSERT INTO pending_errors VALUES(?)",
@@ -153,14 +163,16 @@ def batch(db, live, collector=snapshot, now=None, channel=None):
 def report(db):
     db.row_factory = sqlite3.Row
     targets = [dict(row) for row in db.execute("SELECT * FROM targets ORDER BY id")]
+    has_checks = db.execute("SELECT 1 FROM sqlite_master WHERE name='source_checks'").fetchone()
     for row in targets:
+        row["sources"] = [dict(r) for r in db.execute("SELECT url,at,status FROM source_checks WHERE target=?", (row["id"],))] if has_checks else []
         row["observed"] = json.loads(row["observed"] or "{}")
         row["verified"] = [dict(edition=e, courses=json.loads(d)) for e, d in db.execute(
             "SELECT edition,details FROM editions WHERE target=? ORDER BY edition", (row["id"],))]
     return dict(targets=targets, previews=[json.loads(r[0]) for r in db.execute("SELECT message FROM previews ORDER BY rowid")])
 
 
-def main(argv=None, collector=snapshot, transport=None):
+def main(argv=None, collector=public_snapshot, transport=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path)
     parser.add_argument("--live", action="store_true")
