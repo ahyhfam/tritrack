@@ -1,4 +1,6 @@
-:root{color-scheme:light;font:15px/1.55 "Source Sans 3","Apple SD Gothic Neo",sans-serif;color:#172b28;background:#f4f5ef}*{box-sizing:border-box}body{margin:0}header{background:#153b34;color:white;padding:18px max(4vw,18px);display:flex;align-items:center;gap:6vw;flex-wrap:wrap}.brand{font-size:29px;letter-spacing:-1.5px}nav{display:flex;gap:24px;flex-wrap:wrap}nav a{color:#ccdad4;text-decoration:none}nav a[aria-current]{color:white;border-bottom:3px solid #c8ed82}main{max-width:1350px;margin:42px auto;padding:0 4vw}h1{font-size:clamp(25px,3vw,40px);letter-spacing:-1.5px}h2{font-size:19px;margin:0 0 15px}.layout{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(260px,1fr);gap:20px;align-items:start}.panel{background:white;border:1px solid #d3dad2;border-radius:10px;padding:20px}.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:18px}.toolbar h2{margin:0 auto 0 0}.toolbar span{color:#487463}.scroll{overflow:auto}table{width:100%;border-collapse:collapse}td,th{padding:12px 8px;border-bottom:1px solid #dfe5dd;text-align:left}th{font-size:13px;color:#52665f;background:#f5f7f3}td a,a{color:#17644e}button{background:#226348;color:white;border:0;padding:9px 14px;border-radius:6px;cursor:pointer;font:inherit}button:disabled{background:#dce2da;color:#536557;cursor:default}button.secondary{background:#eef2eb;color:#284c3c}form label{display:block;margin-bottom:12px}form input:not([type=checkbox]){display:block;width:100%;padding:9px;border:1px solid #abb9ae;border-radius:4px;font:inherit}input[type=checkbox]{accent-color:#226348}small{display:block;color:#53665d}#message{min-height:1.5em}#details h3{margin-top:22px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f7f3;padding:9px}#empty{color:#52665f;text-align:center;padding:25px}summary{cursor:pointer}article{border-top:1px solid #dce3da;padding:10px 0}@media(max-width:800px){.layout{grid-template-columns:1fr}nav{gap:10px}main{margin:25px auto}header{gap:12px}}
+/* 261206TT009U_FIX03: 메뉴 첫 글자와 카드 제목이 같은 본문 폭과 안쪽 여백을 사용한다. */
+:root{--content-width:1350px;--page-gutter:4vw;--panel-padding:20px;--panel-border:1px}
+:root{color-scheme:light;font:15px/1.55 "Source Sans 3","Apple SD Gothic Neo",sans-serif;color:#172b28;background:#f4f5ef}*{box-sizing:border-box}body{margin:0}header{background:#153b34;color:white;padding:18px max(4vw,18px);display:flex;align-items:center;gap:6vw;flex-wrap:wrap}.brand{font-size:29px;letter-spacing:-1.5px}nav{display:flex;gap:24px;flex-wrap:wrap}nav a{color:#ccdad4;text-decoration:none}nav a[aria-current]{color:white;border-bottom:3px solid #c8ed82}main{max-width:var(--content-width);margin:42px auto;padding:0 var(--page-gutter)}h1{font-size:clamp(25px,3vw,40px);letter-spacing:-1.5px}h2{font-size:19px;margin:0 0 15px}.layout{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(260px,1fr);gap:20px;align-items:start}.panel{background:white;border:var(--panel-border) solid #d3dad2;border-radius:10px;padding:var(--panel-padding)}.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:18px}.toolbar h2{margin:0 auto 0 0}.toolbar span{color:#487463}.scroll{overflow:auto}table{width:100%;border-collapse:collapse}td,th{padding:12px 8px;border-bottom:1px solid #dfe5dd;text-align:left}th{font-size:13px;color:#52665f;background:#f5f7f3}td a,a{color:#17644e}button{background:#226348;color:white;border:0;padding:9px 14px;border-radius:6px;cursor:pointer;font:inherit}button:disabled{background:#dce2da;color:#536557;cursor:default}button.secondary{background:#eef2eb;color:#284c3c}form label{display:block;margin-bottom:12px}form input:not([type=checkbox]){display:block;width:100%;padding:9px;border:1px solid #abb9ae;border-radius:4px;font:inherit}input[type=checkbox]{accent-color:#226348}small{display:block;color:#53665d}#message{min-height:1.5em}#details h3{margin-top:22px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f7f3;padding:9px}#empty{color:#52665f;text-align:center;padding:25px}summary{cursor:pointer}article{border-top:1px solid #dce3da;padding:10px 0}@media(max-width:800px){.layout{grid-template-columns:1fr}nav{gap:10px}main{margin:25px auto}header{gap:12px}}
 .brand{color:white;text-decoration:none}.panel{min-width:0;overflow-wrap:anywhere}.scroll table{min-width:520px}#preview{margin-bottom:16px}#preview button{min-height:44px}@media(max-width:800px){.layout{grid-template-columns:minmax(0,1fr)}}
 
 :root{color:#302039;background:#f6f1fa}
@@ -44,3 +46,26 @@ header nav a{display:inline-flex;align-items:center;min-height:44px}
 #refresh{flex:none}
 @media(max-width:680px){.list-actions{align-items:stretch;flex-direction:column;gap:8px}}
 @media(max-width:540px){.masthead .brand{max-width:390px}header nav{gap:12px}}
+
+/* 261206TT009U_FIX03: 넓은 화면은 라벤더 배경을 끝까지 잇고 원본 그림의 높이만 제한한다. */
+@media (min-width:541px) {
+  .masthead {
+    background:linear-gradient(180deg,#f5effd 0%,#f6f0fd 48%,#e9d9fa 82%,#eedffc 100%);
+  }
+  .masthead .brand {
+    width:fit-content;
+    max-width:100%;
+  }
+  .masthead img {
+    width:auto;
+    max-width:100%;
+    height:min(13.3vw,190px);
+  }
+  header nav {
+    padding-inline:max(0px,calc((100% - var(--content-width)) / 2));
+  }
+  header nav a:first-child {
+    margin-inline-start:calc(var(--page-gutter) + var(--panel-padding) + var(--panel-border));
+    padding-inline-start:0;
+  }
+}
