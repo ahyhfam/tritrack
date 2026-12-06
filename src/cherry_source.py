@@ -125,7 +125,7 @@ def read_guide(html):
     return int(identity[1]) if identity else None, rows
 
 
-def collect(load, notice_terms="접수|참가비"):
+def collect(load, notice_terms="접수|참가비", gaps_only=False, overrides=None):
     guide = read_guide(load(GUIDE))
     if guide is None:
         return None, {}, {}
@@ -150,6 +150,11 @@ def collect(load, notice_terms="접수|참가비"):
             if not detail_number(url):
                 raise ValueError("공지 상세 링크 형식 변경")
             relevant[url] = title.strip()
+    if gaps_only:
+        from .race_fields import gaps
+        if not gaps(edition, rows):
+            # A current amendment or reopened registration makes the original schedule unconfirmed.
+            relevant = {url: title for url, title in relevant.items() if re.search("변경|정정|재접수|추가", title)}
     for url in relevant:
         text = Page(load(url)).text
         title = " ".join(relevant[url].split())
@@ -158,6 +163,12 @@ def collect(load, notice_terms="접수|참가비"):
         if not headline or headline[0] not in text:
             raise ValueError("공지 상세 제목 또는 회차 불일치")
         body = text.split(headline[0], 1)[1].split("연관링크")[0]
+        if gaps_only and overrides is not None:
+            from .race_fields import fill, scoped_fields
+            fill(edition, rows, scoped_fields(body, rows), url, overrides)
+            for course, row in rows.items():
+                if all(v is not None and v != "" for v in row.values()) and edition is not None:
+                    issues[course] = [(u, r) for u, r in issues[course] if not r.startswith("필수 값 누락")]
         check_notice(body, rows, issues, url)
     return edition, rows, issues
 

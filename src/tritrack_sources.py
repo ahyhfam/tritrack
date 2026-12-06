@@ -6,19 +6,12 @@ from urllib.request import build_opener
 from .cherry import FIXTURE, fixture_reader
 from .cherry_source import DATE, GUIDE, LIST, NoRedirect, Page, collect, detail_number, timestamp
 
-SOURCES = {
-    "경주벚꽃마라톤": ("https://cherrymarathon.co.kr/info/index01.php", "https://cherrymarathon.co.kr/community/index01.php"),
-    "쉬엄쉬엄 한강 3종 축제": ("https://www.sium-sium.com/festival-overview", "https://www.sium-sium.com/news"),
-    "고양특례시하프마라톤": ("https://www.goyangmarathon.com/index", "https://www.goyangmarathon.com/44"),
-    "서울하프마라톤": ("https://www.seoulhalfmarathon.com/rally/info.html", "https://board.chosun.com/nbrd/bbs/list.html?b_bbs_id=10006&branch=&pn=1"),
-    "양평마라톤": ("https://www.hangangmarathon.net/new_sub01/page01.php", "https://www.hangangmarathon.net/new_sub02/page02.php"),
-}
-APPROVED = {url for pair in SOURCES.values() for url in pair}
+from .race_plans import PLANS, SOURCES
 
 
 def read_public(url):
-    from .tritrack_public import EXTRA, yang_detail
-    if url not in APPROVED | EXTRA and not detail_number(url) and not yang_detail(url):
+    if url != LIST and not any(url in plan.primary + plan.urls or (plan.detail and plan.detail(url))
+                                  for plan in PLANS.values()):
         raise ValueError("허용 주소")
     with build_opener(NoRedirect()).open(url, timeout=8) as response:
         body = response.read(2_000_001)
@@ -52,9 +45,10 @@ def guide_edition(pattern, guide, titles):
     return edition
 
 
-def snapshot(name, live, read=read_public):
+def snapshot(name, live, read=read_public, layout=None, overrides=None):
     guide, notice = SOURCES[name]
-    if name == "경주벚꽃마라톤":
+    layout = layout or name
+    if layout == "경주벚꽃마라톤":
         details = []
         def cherry_page(url):
             if url not in (GUIDE, LIST):
@@ -63,10 +57,11 @@ def snapshot(name, live, read=read_public):
                 details.append(url)
                 return read(url)
             return read(guide if url == GUIDE else LIST)
-        edition, rows, issues = collect(cherry_page if live else fixture_reader(FIXTURE), "접수|참가비|일정")
+        edition, rows, issues = collect(cherry_page if live else fixture_reader(FIXTURE), "접수|참가비|일정",
+                                        gaps_only=overrides is not None, overrides=overrides)
         return (None if any(issues.values()) else edition), rows, "종목 일정 근거 불일치" if any(issues.values()) else ""
     if live:
-        guide_parser = GuidePage if name in ("서울하프마라톤", "양평마라톤") else Page
+        guide_parser = GuidePage if layout in ("서울하프마라톤", "양평마라톤") else Page
         guide_text = guide_parser(read(guide)).text
         listing = Page(read(notice))
         notice_text = listing.text
@@ -80,11 +75,11 @@ def snapshot(name, live, read=read_public):
             raise OSError("fixture unavailable")
     if not guide_text or not notice_text:
         raise ValueError("빈 페이지")
-    if name == "고양특례시하프마라톤":
+    if layout == "고양특례시하프마라톤":
         match = re.search(r"본접수 안내\s*접수 기간\s*:\s*([^~]+~\s*\d+일\([월화수목금토일]\)\s*\d+시)", guide_text)
         rows = {"본접수": {"원문 일정": match[1]}} if match else {}
         return None, rows, "종목별 적용 범위와 상시 접수 공지 확인 필요"
-    if name == "서울하프마라톤":
+    if layout == "서울하프마라톤":
         race = re.search(r"대회일시\s*(" + DATE + ")", guide_text)
         rows = {}
         for course, label in (("하프", r"Half\s*(?:\(21\.0975km\))?"), ("10K", "10km")):
@@ -95,7 +90,7 @@ def snapshot(name, live, read=read_public):
                                     close="선착순 마감" if match else None)
         if rows and all(r["race"] for r in rows.values()):
             # 261205TT005U_FIX02: 같은 회차가 명시된 개별 공지에만 추가 접수·일정 변경 표시를 연결한다.
-            pattern = r"(?<!\d)(\d{4})\s*서울하프마라톤"
+            pattern = r"(?<!\d)(\d{4})\s*" + re.escape(name)
             edition = guide_edition(pattern, guide_text, titles)
             current_change = any(set(re.findall(pattern, title)) == {str(edition)}
                                  and re.search(r"추가\s*(?:참가신청|접수)|일정\s*변경", title)
@@ -106,7 +101,7 @@ def snapshot(name, live, read=read_public):
                     row["start"] = None
                     reason = "접수 일정 확인 필요"
             return edition, rows, reason if edition else "공식 회차 확인 필요"
-    if name == "양평마라톤":
+    if layout == "양평마라톤":
         race = re.search(r"대회일시\s*(" + DATE + ")", guide_text)
         courses = re.search(r"참가부문\s*([가-힣a-zA-Z0-9 ,]+코스)", guide_text)
         if race and courses:
