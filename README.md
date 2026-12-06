@@ -380,6 +380,8 @@ flowchart TD
 
 ## 운영 배치와 API 대시보드
 
+신규 운영 배치·API 대시보드 UID는 `tritrack-ops-api`다. 기존 Grafana 대시보드 UID `tritrack-operations`를 교체하지 않는다.
+
 배치와 웹에서 `TRITRACK_TELEMETRY_DIR`에 monitoring Compose의 호스트 로그 디렉터리를 지정한다. 기본은 현재 디렉터리의 `logs`이다. 두 프로세스에는 쓰기 권한이, Alloy와 textfile exporter에는 디렉터리 탐색·읽기 권한이 필요하다. 인스턴스당 8040 웹 프로세스 하나가 파일 하나를 원자적으로 갱신한다. exporter에는 호스트 공개 포트가 없다. 대시보드와 공급자 설정은 `infra/monitoring/dashboards/operations.json`과 `dashboard-provider.yml`에 있다.
 
 - Jenkins 수집 작업에서는 아래 FIX01의 직접 빌드 원인 전달 방식을 사용한다. 독립 CLI의 기존 `--trigger` 옵션과 기본값 manual도 유지한다. 예약 모드의 표준 출력에는 수집 보고서를 남기지 않는다. 수동 모드의 기존 JSON 보고서는 터미널 조회용이므로 수집 로그에 리디렉션하지 않는다. `--show`, 가져오기, fixture와 샘플은 운영 실행 수에 포함되지 않는다.
