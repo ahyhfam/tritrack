@@ -3,6 +3,8 @@ TriTrack Project. (Ai 자동화)
 
 ## 개요
 
+Grafana의 **TriTrack 운영 배치와 API** 대시보드는 운영 실수집, 내부 웹 요청, 외부 공식 출처 요청을 세 구역으로 표시한다. 배치 필터에서 예약·수동을 선택하고 기간을 바꿔 실행 수와 최근 종료를 확인한다.
+
 등록 대회 수집은 기본 요강과 공지를 먼저 읽고 종목별 대회일·코스·참가비·접수기간의 근거를 확인한다. 부족한 항목이 있으면 해당 대회의 승인된 보완 출처를 제한된 횟수로 조회한다.
 
 수동 등록 대회 배치는 요강, 같은 회차 공지 상세, 고정된 공식 보완 출처를 대조한다. 서울하프는 공동 주최 측의 명시 회차와 양쪽 요강의 행사 근거·일시를 확인하고, 양평은 공식 게시판의 검토된 마감 게시물을 회차·제목으로 대조한다. `--show` 결과에서 대상별 sources와 종목별 evidence로 URL·KST 조회 시각을 확인한다.
@@ -35,6 +37,8 @@ python -m src.race_web --port 8040 --db "${WEB_DB:?웹 등록 DB 경로 필요}"
 
 ```mermaid
 flowchart LR
+    Run["실수집 · 예약 / 수동"] --> Op["operations.log · KST JSONL"] --> AlloyOps["Alloy"] --> LokiOps["Loki"] --> GrafOps["TriTrack 운영 배치와 API"]
+    WebAPI["8040 API"] --> Hist["web.prom · 응답시간 히스토그램"] --> Exp["내부 textfile exporter"] --> PromOps["Prometheus"] --> GrafOps
     JBatch["Jenkins 실수집"] --> BatchStore["배치 SQLite"]
     BatchStore -->|"mode=ro · 커밋된 스냅샷"| WebRace["8040 대회관리"]
     WebRace <-->|"등록·수동 이력"| WebStore["웹 전용 SQLite"]
@@ -366,3 +370,23 @@ flowchart TD
 - 경주 상세 최대 3건, 양평 게시판·상세 합계 최대 4건, 서울하프 공동 주최 요강 1건, 쉬엄쉬엄 모집·요강 합계 2건, 고양 공식 접수처 1건이다. 한 배치에서 같은 주소의 응답과 실패를 기억한다.
 
 기본 fixture 검증은 `python -m src.tritrack --db "$FIXTURE_DB"`를 두 번 실행한 뒤 같은 경로에서 `--show`로 확인한다. 조건별 요청 수와 보완 범위는 `python -m pytest -q tests/test_conditional_sources.py`로 재현한다.
+
+## 운영 배치와 API 대시보드
+
+배치와 웹에서 `TRITRACK_TELEMETRY_DIR`에 monitoring Compose의 호스트 로그 디렉터리를 지정한다. 기본은 현재 디렉터리의 `logs`이다. 두 프로세스에는 쓰기 권한이, Alloy와 textfile exporter에는 디렉터리 탐색·읽기 권한이 필요하다. 인스턴스당 8040 웹 프로세스 하나가 파일 하나를 원자적으로 갱신한다. exporter에는 호스트 공개 포트가 없다. 대시보드와 공급자 설정은 `infra/monitoring/dashboards/operations.json`과 `dashboard-provider.yml`에 있다.
+
+- 기존 실수집 명령의 예약 호출에는 운영 반영 승인 후 `--trigger scheduled`를 명시한다. 생략하면 수동이다. 예약 모드의 표준 출력에는 수집 보고서를 남기지 않는다. 수동 모드의 기존 JSON 보고서는 터미널 조회용이므로 수집 로그에 리디렉션하지 않는다. `--show`, 가져오기, fixture와 샘플은 운영 실행 수에 포함되지 않는다.
+- `operations.log`에는 KST 시각, 생성된 실행 ID, 실행 유형, 이벤트가 한 줄씩 기록된다. 시작·종료 횟수는 선택 기간의 서로 다른 실행 ID 개수이다. 잠금 충돌은 별도 이벤트로 기록한다. 시작만 있는 경우 실행 중 또는 비정상 중단일 수 있다. 대상 결과는 실행 내 순번으로 연결한다. 종료 상태가 completed여도 일부 대상은 실패할 수 있다. 전송 실패·불명확은 delivery_error, 종료 전 예외는 failed로 남긴다. 대상 0건 완료, 대상별 정상 빈 결과(empty), 조회 기간 내 기록 없음은 별도로 표시된다.
+- 내부 API의 누적 요청 수는 웹 프로세스 시작 이후 건수, 요청률은 초당 건수, 4xx·5xx 비율은 최근 5분 요청 중 백분율이다. 지연은 요청 파싱 후 DB 조회부터 응답 생성·쓰기까지 측정한다. 원본 버킷 단위는 초이고 화면에서 ms로 변환한다. p50/p95/p99는 버킷에서 추정한다. 최근 5분 표본 수도 스크레이프 간 증가량 추정치라 소수가 될 수 있다. 트래픽이 없으면 지연과 오류율을 산출하지 않는다. exporter 장애는 Prometheus Targets의 tritrack-web 상태를 확인한다. 웹이 중지되면 마지막 파일이 남으므로 무트래픽만으로 웹 가동 여부를 판단할 수 없다.
+- 외부 출처의 요청 수와 평균 지연(ms)은 운영 배치의 실제 읽기 시도에서 집계한다. primary/supplement 그룹의 forbidden(403), timeout, ok를 같은 실행 ID·순번으로 대조한다. 로그에는 대상명·주소·헤더·본문을 기록하지 않는다. 실행 ID는 Loki 조회 때만 파싱한다.
+
+### 격리 검증
+
+```bash
+scratch=$(mktemp -d)
+TRITRACK_TELEMETRY_DIR="$scratch/logs" python -m pytest -q
+python -m pytest -q tests/test_observability.py --basetemp="$scratch/cases"
+docker compose -f infra/monitoring/docker-compose.yml config --quiet
+```
+
+테스트는 임시 등록 목록·실수집 형식 DB와 가짜 수집기를 사용한다. 격리 스택에서 화면을 재현하려면 빈 Grafana/Loki/Prometheus 저장소만 사용하고 위 테스트의 operations.log를 Alloy 입력에 두 번 이어 쓴다. API 테스트의 web.prom은 먼저 동일 시리즈의 카운터·버킷·합을 0으로 둔 파일을 제공하고 스크레이프 후 실제 테스트 파일로 교체한다. Grafana에서 scheduled를 선택하면 시작과 종료 각 1회, 대상 5건(성공 2, 확인 필요 1, 실패 1, 건너뜀 1)이다. manual에는 잠금 충돌과 대상 0건 완료가 보인다. API 표본은 200·404·500 각 1건이며, 외부 구역에는 기본 출처 403과 타임아웃, 보완 출처 성공이 표시된다.
