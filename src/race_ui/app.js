@@ -41,7 +41,19 @@ function render() {
     const row=el("tr"), pick=el("input"); pick.type="checkbox"; pick.setAttribute("aria-label",t.name+" 선택");
     if (!t.active || !t.supported) checked.delete(t.id);
     pick.disabled=busy || !t.active || !t.supported; pick.checked=checked.has(t.id);
-    pick.onchange=()=>{if(pick.checked) checked.add(t.id); else checked.delete(t.id); controls();};
+    pick.onchange=()=>{
+      const original=targets.find(target=>target.id===current);
+      const form=$("editor"), f=form.elements;
+      const dirty=["name","guide","notice"].some(k=>f[k].value!==(original?.[k] ?? "")) ||
+        f.active.checked!==Boolean(original?.active ?? true);
+      if(dirty && !window.confirm("저장하지 않은 입력을 지우고 대회를 선택할까요?")){
+        pick.checked=checked.has(t.id);
+        return;
+      }
+      if(pick.checked) checked.add(t.id); else checked.delete(t.id);
+      HTMLFormElement.prototype.reset.call(form);
+      controls();
+    };
     const name=el("a",t.name); name.href="#manage";
     name.onclick=e=>{e.preventDefault();edit(t);};
     const first=el("td"), title=el("td"), last=el("td");
@@ -99,15 +111,31 @@ function details(t) {
   const box=$("details"); box.replaceChildren(); box.className="";
   if(!t) return;
   box.className="panel";
-  const manual=t.history.find(h=>h.mode==="manual");
-  const batch=t.production;
-  const latest=Math.max(manual?.edition || 0,batch.edition || 0);
-  const rows=manual?.edition===latest ? Object.entries(manual.values).map(([course,v])=>({course,...v})) : [];
-  const dates=[...rows,...(batch.edition===latest ? batch.confirmed || [] : [])].map(r=>(r.race || r.event_start || "").slice(0,10)).filter(Boolean);
-  box.append(el("h2",t.name),el("p",(latest ? "회차 "+latest : "회차 미확인")+" · 대회일 "+([...new Set(dates)].join(", ") || "미확인")),link("대회 요강 URL",t.guide)," · ",link("대회 공지 URL",t.notice));
-  if (manual) {
-    box.append(el("h3","수동 확인 · 마지막 확정값"),el("p","회차 "+manual.edition+" · "+displayTime(manual.at)+" KST"));
-    courseTable(box,Object.entries(manual.values).map(([course,v])=>({course,...v})));
+  const {edition,rows}=t.confirmed;
+  const records=Object.entries(rows);
+  const representative=records.map(([,r])=>r.race).find(Boolean) ||
+    records.map(([,r])=>r.event_start).find(Boolean);
+  box.append(el("h2",t.name));
+  const summary=el("p",(edition ? "회차 "+edition : "회차 미확인")+" · 대회일 ");
+  if(representative?.conflict) summary.append("기준값 충돌");
+  else if(representative){
+    summary.append(representative.value.slice(0,10)+" · "+representative.origin+" · "+displayTime(representative.at));
+    if(representative.source) summary.append(" ",link("확인 원문",representative.source));
+  } else summary.append("미확인");
+  box.append(summary,link("대회 요강 URL",t.guide)," · ",link("대회 공지 URL",t.notice));
+  if(records.length){
+    box.append(el("h3","종목별 마지막 확정값"));
+    courseTable(box,records.map(([course,r])=>({course,...Object.fromEntries(
+      Object.entries(r).map(([field,record])=>[field,record.conflict ? null : record.value]))})));
+    for(const [course,r] of records) for(const [field,record] of Object.entries(r)){
+      const item=el("p",course+" · "+fields[field]+" · ");
+      if(record.conflict) item.append("기준값 충돌 · ");
+      for(const v of record.alternatives || [record]){
+        item.append(v.origin+" "+candidateValue(field,v.value)+" · "+displayTime(v.at)+" ");
+        if(v.source) item.append(link("원문",v.source)," ");
+      }
+      box.append(item);
+    }
   }
   box.append(el("h3","기존 웹 수집 일정"));
   if(!t.schedules.length) box.append(el("p","저장된 일정이 없습니다."));
@@ -172,7 +200,7 @@ function observation(box,r) {
   if(r.observed?.length){item.append(el("h4","이번 관측 · 회차 "+(r.edition || "미확인")));courseTable(item,r.observed);}
   for(const issue of r.issues) item.append(el("p",issue));
   for(const c of r.changes) {
-    item.append(el("p",c.course+" · "+(fields[c.field] || c.field)+" · "+candidateValue(c.field,c.before)+" → "+candidateValue(c.field,c.after)),link("확인 원문",c.source),el("small",displayTime(c.at)+" KST"));
+    item.append(el("p",c.course+" · "+(fields[c.field] || c.field)+" · "+(c.before == null ? "기존값 없음" : candidateValue(c.field,c.before))+" → "+candidateValue(c.field,c.after)),link("확인 원문",c.source),el("small",displayTime(c.at)+" KST"));
   }
   box.append(item);
 }

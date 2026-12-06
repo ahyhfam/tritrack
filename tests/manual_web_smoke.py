@@ -21,7 +21,9 @@ def main():
         root=Path(temp)
         manager=Manager(root/"web.sqlite")
         batch_path=root/"batch.sqlite"
-        targets=[(manager.save(n,*p,True),n,1,*p) for n,p in SOURCES.items()]
+        (root/"batch.sqlite.lock").touch()
+        registered=list(SOURCES.items())
+        targets=[(manager.save(n,*p,True),n,1,*p) for n,p in registered[:-1]]
         with closing(sqlite3.connect(batch_path)) as db:
             setup(db,"production",targets)
             batch(db,False)
@@ -38,15 +40,48 @@ def main():
                 errors=[]
                 page.on("pageerror",lambda error: errors.append(str(error)))
                 page.goto(f"http://127.0.0.1:{server.server_port}")
+                new_name,(guide,notice)=registered[-1]
+                for field,value in (("name",new_name),("guide",guide),("notice",notice)):
+                    page.locator(f"#editor input[name={field}]").fill(value)
+                page.locator("#save").click()
+                new_pick=page.get_by_role("checkbox",name=new_name+" 선택")
+                expect(new_pick).to_be_enabled()
+                new_pick.check()
+                page.locator("#refresh").click()
+                expect(page.locator("#observations")).to_contain_text("기존값 없음")
+                page.locator("#cancelPreview").click()
+                new_pick.uncheck()
                 for width in (1280,375):
                     page.set_viewport_size(dict(width=width,height=800))
                     expect(page.locator("#rows tr")).to_have_count(5)
                     for name in SOURCES:
                         page.get_by_role("link",name=name,exact=True).click()
                         expect(page.locator("#details h2")).to_have_text(name)
-                        expect(page.locator("#details table").first).to_be_visible()
+                        if name!=new_name:
+                            expect(page.locator("#details table").first).to_be_visible()
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                    page.locator("#rows input").first.check()
+                    picks=page.locator("#rows input")
+                    if picks.first.is_checked():
+                        picks.first.uncheck()
+                    picks.first.check()
+                    expect(page.locator("#formTitle")).to_have_text("대회 등록")
+                    expect(page.locator("#details")).to_be_empty()
+                    page.get_by_role("link",name=next(iter(SOURCES)),exact=True).click()
+                    field=page.locator("input[name=name]")
+                    field.fill("임시 수정")
+                    page.once("dialog",lambda d:d.dismiss())
+                    picks.nth(1).click()
+                    expect(field).to_have_value("임시 수정")
+                    expect(picks.first).to_be_checked()
+                    expect(picks.nth(1)).not_to_be_checked()
+                    page.once("dialog",lambda d:d.accept())
+                    picks.nth(1).check()
+                    expect(field).to_have_value("")
+                    expect(picks.first).to_be_checked()
+                    page.get_by_role("link",name=next(iter(SOURCES)),exact=True).click()
+                    picks.nth(1).uncheck()
+                    expect(page.locator("#details")).to_be_empty()
+                    expect(picks.first).to_be_checked()
                     page.locator("#refresh").click()
                     expect(page.locator("#observations article").first).to_be_visible()
                     page.locator("#cancelPreview").click()
@@ -57,7 +92,7 @@ def main():
                 page.locator("#confirmPreview").click()
                 expect(page.locator("#message")).to_contain_text("1개 대회 수동 확인 저장")
                 page.get_by_role("link",name=next(iter(SOURCES)),exact=True).click()
-                expect(page.get_by_role("heading",name="수동 확인 · 마지막 확정값")).to_be_visible()
+                expect(page.get_by_role("heading",name="종목별 마지막 확정값")).to_be_visible()
                 page.locator("#reset").click()
                 fields=page.locator("#editor input:not([type=checkbox])")
                 for i,value in enumerate(("새 대회","https://example.invalid/g","https://example.invalid/n")):
