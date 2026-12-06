@@ -168,7 +168,8 @@ def test_confirm_new_source(tmp_path, guide, notice, domain):
     with pytest.raises(ValueError, match="이미 등록"):
         app.save(*args, change["token"])
     old, new = app.view()
-    assert old == before[0] and old["history"][0]["candidates"]
+    assert old.pop("enrollment")["reason"] == "새 원본으로 변경"
+    assert old == {k:v for k,v in before[0].items() if k != "enrollment"} and old["history"][0]["candidates"]
     assert new["id"] == j != i and not new["active"]
     assert new["schedules"] == new["history"] == []
 
