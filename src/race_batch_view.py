@@ -6,8 +6,9 @@ import re
 import sqlite3
 
 from .cherry_source import GUIDE, KST, LIST, detail_number
+from .public_http import validate
 from .race_fields import gaps, instant
-from .race_plans import PLANS
+from .race_plans import PLANS, SourcePlan
 from .tritrack_delivery import PRODUCTION_ID
 
 SCHEMA = {"settings": ("mode", "running"),
@@ -30,6 +31,10 @@ def kst(value):
 
 def safe_source(url, plan):
     if not isinstance(url, str):
+        return None
+    try:
+        validate(url)
+    except ValueError:
         return None
     if url in plan.primary + plan.urls:
         return url
@@ -62,8 +67,10 @@ def courses(raw, plan):
     for course, row in values.items():
         if not isinstance(row, dict):
             raise ValueError("invalid course")
-        # Public course vocabulary only. Unknown labels never echo arbitrary stored text.
+        # Generic pages use explicitly labelled course names.
         label = course if re.fullmatch(r"하프(?:코스)?|(?:4|5|10)(?:[kK](?:[mM])?)(?:코스|커플런| (?:고등부|중등부|초등부))?|초급\s*[12]|중급|상급|본접수", course) else "미확인"
+        if not plan.kind and re.fullmatch(r"[가-힣A-Za-z0-9 ]{1,24}", course):
+            label = course
         evidence = row.get("evidence", {})
         if not isinstance(evidence, dict):
             raise ValueError("invalid evidence")
@@ -142,18 +149,14 @@ def snapshot(path, targets, *, saving=False):
             for t in targets:
                 key = t["id"]
                 row = db.execute("SELECT guide,notice,active,status,at,reason,observed FROM targets WHERE id=?", (key,)).fetchone()
-                if not t["active"]:
-                    result = {"status":"비활성"}
-                elif row is None:
+                if row is None:
                     result = {"status":"미수집", "reason":"배치 결과 없음"}
                 elif row[:2] != (t["guide"], t["notice"]):
                     result = {"status":"등록 정보 변경"}
-                elif not row[2]:
-                    result = {"status":"비활성", "reason":"배치 목록에서 비활성"}
-                elif row[:2] not in PLANS_BY_PAIR or row[3] == "미지원":
-                    result = {"status":"미지원"}
+                elif row[3] == "미지원":
+                    result = {"status":"미수집"}
                 else:
-                    plan = PLANS_BY_PAIR[row[:2]]
+                    plan = PLANS_BY_PAIR.get(row[:2]) or SourcePlan(row[:2], "", "", (), 0)
                     status = row[3] or "미수집"
                     if status not in ("성공","확인 필요","실패","미수집","비활성"):
                         raise ValueError("invalid status")

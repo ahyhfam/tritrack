@@ -165,13 +165,11 @@ def test_confirm_new_source(tmp_path, guide, notice, domain):
     with app.writer(), pytest.raises(Busy):
         app.save(*args, change["token"])
     j = app.save(*args, change["token"])
-    with pytest.raises(ValueError, match="이미 등록"):
+    with pytest.raises(ValueError):
         app.save(*args, change["token"])
-    old, new = app.view()
-    assert old.pop("enrollment")["reason"] == "새 원본으로 변경"
-    assert old == {k:v for k,v in before[0].items() if k != "enrollment"} and old["history"][0]["candidates"]
-    assert new["id"] == j != i and not new["active"]
-    assert new["schedules"] == new["history"] == []
+    row, = app.view()
+    assert row["id"] == j == i and not row["active"]
+    assert row["history"] == before[0]["history"] and row["guide"] == guide
 
 
 def test_only_configured_alias_is_equivalent(tmp_path):

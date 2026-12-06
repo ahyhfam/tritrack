@@ -94,6 +94,8 @@ def handler(manager, batch_db=None, collector=public_snapshot):
                 data = json.loads(self.rfile.read(size))
                 if self.path == "/api/targets":
                     result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"), data.get("confirmation"))
+                elif self.path == "/api/delete":
+                    result = manager.delete(data["id"])
                 elif self.path == "/api/refresh":
                     if set(data) != {"ids", "token"}:
                         raise ValueError("대회 ID와 요청 번호를 확인하세요.")

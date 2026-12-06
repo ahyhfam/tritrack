@@ -331,3 +331,37 @@ def public_snapshot(name, live, read=read_public, *, fixture=FIXTURE):
             if status["status"] == "조회":
                 status["comparison"] = "근거 불일치"
     return edition, rows, reason, list(sources.results.values())
+
+
+def generic_snapshot(name, pair, read):
+    sources = Sources(read, pair)
+    documents = [(url, GuidePage(sources.get(url)).text) for url in dict.fromkeys(pair)]
+    marker = r"(?:제(\d+)회\s*|(\d{4})\s*)" + re.escape(name) + r"(?=\s|$)"
+    editions = [{int(a or b) for a,b in re.findall(marker, text)} for _,text in documents]
+    candidates = []
+    for index, (url, text) in enumerate(documents):
+        edition, rows = labelled_primary(name, text, "")
+        if (edition and editions[index] == {edition} and
+                len(re.findall(r"대회일시\s*[:：]?\s*(" + DATE + ")", text)) == 1):
+            candidates.append((url, edition, rows))
+    checks = list(sources.results.values())
+    if not candidates:
+        return None, {}, "회차 확인 필요", checks
+    primary, edition, rows = candidates[0]
+    if (any(any(other > edition for other in numbers) for numbers in editions)
+            or any(other != edition or {c:r["race"] for c,r in fields.items()} !=
+                   {c:r["race"] for c,r in rows.items()} for _,other,fields in candidates[1:])):
+        return None, {}, "근거 불일치", checks
+    overrides = {}
+    for (url,text), numbers in zip(documents, editions):
+        if url != primary and numbers == {edition}:
+            fill(edition, rows, scoped_fields(text, rows), url, overrides)
+    for course, row in rows.items():
+        evidence = {}
+        for field in ("edition", "course", *row):
+            if field != "field_status":
+                url = overrides.get((course,field),primary)
+                evidence[field] = dict(url=url, at=sources.results[url]["at"])
+        row["evidence"] = evidence
+    reason = "공식 자료 확인 필요" if gaps(edition, rows) or any(r.get("field_status") for r in rows.values()) else ""
+    return edition, rows, reason, checks
