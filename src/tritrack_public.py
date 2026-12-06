@@ -13,6 +13,9 @@ from .tritrack_sources import GuidePage, Pending, FIXTURE, SOURCES, read_public,
 from .race_plans import BOARD, CLOSING, CLOSING_HREFS, FESTIVAL, NEWS, PLANS, PRODUCT, SEOUL, yang_detail
 
 
+from .observability import source_request
+
+
 class Sources:
     def __init__(self, reader, primary=(), plan=None):
         self.primary = primary
@@ -36,7 +39,8 @@ class Sources:
             status = {"url": url, "at": datetime.now(KST).isoformat(), "status": "조회"}
             self.results[url] = status
             try:
-                self.cache[url] = self.reader(url)
+                with source_request("primary" if url in self.primary else "supplement"):
+                    self.cache[url] = self.reader(url)
             except (OSError, HTTPException, ValueError) as exc:
                 self.errors[url] = exc
                 status["status"] = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else "조회 실패"

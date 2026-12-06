@@ -26,3 +26,29 @@ loki.write "local" {
     url = "http://loki:3100/loki/api/v1/push"
   }
 }
+
+local.file_match "operations" {
+  path_targets = [{"__path__" = "/var/log/tritrack/operations.log", "service" = "tritrack-operations"}]
+}
+
+loki.source.file "operations" {
+  targets = local.file_match.operations.targets
+  forward_to = [loki.process.operations.receiver]
+}
+
+loki.process "operations" {
+  stage.json {
+    expressions = { timestamp = "timestamp", trigger = "trigger" }
+  }
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339Nano"
+  }
+  stage.labels {
+    values = { trigger = "" }
+  }
+  stage.label_drop {
+    values = ["filename"]
+  }
+  forward_to = [loki.write.local.receiver]
+}

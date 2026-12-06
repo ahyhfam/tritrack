@@ -15,6 +15,7 @@ from .tritrack_delivery import PRODUCTION_ID, create_queue, credentials, deliver
 from .tritrack_sources import Pending, SOURCES
 from .tritrack_public import public_snapshot
 from .race_fields import gaps
+from .observability import Run, current_run, execution
 
 APP_ID = 0x54543035
 PAIRS = {pair: name for name, pair in SOURCES.items()}
@@ -129,7 +130,8 @@ def record_checks(db, target, checks):
 
 
 def batch(db, live, collector=public_snapshot, now=None, channel=None):
-    run_id = str(uuid4())
+    run = current_run.get()
+    run_id = run.id if run else str(uuid4())
     at = (now or datetime.now(KST)).astimezone(KST).isoformat()
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS source_checks(
@@ -139,11 +141,15 @@ def batch(db, live, collector=public_snapshot, now=None, channel=None):
             preview(db, "[테스트] 배치 오류", channel if previous_run == channel else None, 상태="이전 배치 중단", 실행ID=run_id, 발생시각=at, 단계="중단 감지", 원인="이전 실행 미완료")
         db.execute("UPDATE settings SET running=?", (channel or 1,))
     for target, name, active, guide, notice in db.execute("SELECT id,name,active,guide,notice FROM targets ORDER BY id").fetchall():
+        if run:
+            run.slot += 1
         adapter = PAIRS.get((guide, notice))
         if not active or not adapter:
             with db:
                 db.execute("UPDATE targets SET status=?,reason=? WHERE id=?",
                            ("비활성" if not active else "미지원", "수집 대상 제외", target))
+            if run:
+                run.target("skipped", "inactive" if not active else "unsupported")
             continue
         stage = "수집"
         try:
@@ -161,6 +167,8 @@ def batch(db, live, collector=public_snapshot, now=None, channel=None):
                 db.execute("UPDATE targets SET status=?,at=?,reason=?,observed=? WHERE id=?",
                            ("확인 필요" if reason else "성공", at, reason or ("" if rows else "0건"), encode(rows), target))
                 db.execute("DELETE FROM faults WHERE target=? AND stage=?", (target, stage))
+            if run:
+                run.target("review" if reason else "success", "review" if reason else ("data" if rows else "empty"))
         except (OSError, HTTPException, ValueError, sqlite3.Error) as exc:
             kind = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
             with db:
@@ -170,6 +178,8 @@ def batch(db, live, collector=public_snapshot, now=None, channel=None):
                     db.execute("INSERT INTO pending_errors VALUES(?)",
                                (encode(dict(approved_channel=channel, 대상=target, 대회=adapter, 단계=stage, 유형=kind, 실행ID=run_id, 발생시각=at)),))
                 db.execute("UPDATE targets SET status='실패',at=?,reason=? WHERE id=?", (at, kind, target))
+            if run:
+                run.target("failed", "storage" if stage == "저장" else "collection")
     with db:
         failed = [json.loads(row[0]) for row in db.execute("SELECT message FROM pending_errors")]
         if failed:
@@ -201,6 +211,7 @@ def main(argv=None, collector=public_snapshot, transport=None):
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--production-db", type=Path, help="실수집과 운영 발송 상태 전용 DB")
     parser.add_argument("--send-slack", metavar="APPROVED_CHANNEL")
+    parser.add_argument("--trigger", choices=("manual", "scheduled"), default="manual")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--show", action="store_true")
     action.add_argument("--import-targets", type=Path)
@@ -226,22 +237,35 @@ def main(argv=None, collector=public_snapshot, transport=None):
             parser.error("가져오기는 새 DB 경로만 허용합니다.")
         with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as original:
             imported = original.execute("SELECT id,name,active,guide,notice FROM targets ORDER BY id").fetchall()
+    run = Run(args.trigger) if args.production_db and not args.show and imported is None else None
     if args.production_db and imported is None and not path.is_file():
-        parser.error("등록 목록을 새 실수집 전용 DB로 먼저 가져오세요.")
+        with execution(run):
+            parser.error("등록 목록을 새 실수집 전용 DB로 먼저 가져오세요.")
     if args.show and not path.is_file():
         parser.error("미리보기 DB가 없습니다.")
     with open(str(path) + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with closing(sqlite3.connect(path)) as db:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if run:
+                run.emit("duplicate")
+            raise
+        with execution(run), closing(sqlite3.connect(path)) as db:
             try:
                 setup(db, mode, imported)
             except ValueError as exc:
                 parser.error(str(exc))
             if not args.show and imported is None:
+                if run:
+                    run.stage = "collection"
                 batch(db, args.live, collector, channel=args.send_slack)
                 if args.send_slack is not None:
                     from .tritrack_slack import slack
+                    run.stage = "delivery"
                     deliver(db, args.send_slack, token, transport or slack)
+            if run and run.trigger == "scheduled":
+                # Jenkins captures stdout. Only the dedicated telemetry stream is intended for logs.
+                return
             result = report(db)
             if args.production_db:
                 result["deliveries"] = [dict(row) for row in db.execute("SELECT * FROM deliveries ORDER BY event_id")]
