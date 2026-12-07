@@ -29,6 +29,13 @@
       src:"/approved-002c/certificate-"+asset+".png",alt:"",className:kind
     });
     heading.before(decoration("emblem","certificate-emblem"));
+    // 261207TT002C_FIX02: 입력 전에는 승인된 장식만 있는 기록증을 같은 위치에 둔다.
+    if (!r) {
+      heading.remove();
+      box.classList.add("empty-certificate");
+      box.setAttribute("aria-hidden","true");
+      return box;
+    }
     box.append(el("h3",r.name),el("p",[r.edition,r.date,r.course].filter(Boolean).join(" · ")));
     if(r.bib) box.append(el("p","배번호 "+r.bib));
     const net=el("p");net.className="net-time";net.append(el("span","넷타임"),el("strong",r.net));box.append(net);
@@ -48,7 +55,7 @@
     if(r.memo){const box=section("레이스 메모");box.classList.add("race-memo");box.dataset.artwork="memo-pins";box.append(el("p",r.memo));side.append(box);}
     return grid;
   }
-  function editor(registered) {
+  function editor() {
     const grid=el("div"),form=el("form"),preview=el("div"),status=el("p");
     grid.className="record-grid";form.className="panel";status.setAttribute("role","status");
     const inputs={};
@@ -57,41 +64,24 @@
       if(type!=="textarea") input.type=type;
       input.name=key;label.append(input);form.append(label);inputs[key]=input;return input;
     }
-    const modes=el("div"), lookup=el("div"), importer=button("기록 가져오기",()=>setMode(true)), manual=button("수기 입력",()=>setMode(false));
-    modes.className="record-input-modes";modes.setAttribute("role","group");modes.setAttribute("aria-label","기록 등록 방식");
-    modes.append(importer,manual);form.append(modes,lookup);lookup.className="record-import";
-    function setMode(useImport){
-      lookup.hidden=!useImport;
-      importer.setAttribute("aria-pressed",String(useImport));manual.setAttribute("aria-pressed",String(!useImport));
-      invalidate();status.textContent="";
-    }
-    const url=field("url","공식 공개 기록증 URL","url"),bib=field("bib","배번호");
-    lookup.append(url.closest("label"),bib.closest("label"));
-    importer.setAttribute("aria-pressed","true");manual.setAttribute("aria-pressed","false");
-    lookup.append(button("공식 기록 가져오기",async()=>{
-      try {
-        const {result}=await api("/api/record-import",{url:inputs.url.value,bib:inputs.bib.value});
-        for(const [key,value] of Object.entries(result)) if(inputs[key]) inputs[key].value=value;
-        invalidate();status.textContent="가져온 값을 확인해 주세요.";
-      }catch(e){setMode(false);status.textContent=e.message+" 아래에서 수기로 입력하세요.";}
-    }));
-    const select=el("select"),pick=el("label","등록 대회 선택");pick.append(select);form.append(pick);
-    select.add(new Option("과거 대회 직접 입력",""));
-    const choices=[];
-    for(const t of registered) for(const [course,row] of Object.entries(t.confirmed.rows)){
-      choices.push({target:t.id,name:t.name,course,edition:String(t.confirmed.edition||""),date:day(row.race?.value||row.event_start?.value)});
-      select.add(new Option(t.name+" · "+course,String(choices.length)));
-    }
-    select.onchange=()=>{const choice=choices[Number(select.value)-1];if(choice) for(const [k,v] of Object.entries(choice)) if(inputs[k]) inputs[k].value=v;invalidate();};
-    for(const [key,title,type] of [["name","대회명"],["edition","회차"],["date","대회일","date"],["course","참가 종목"],["net","넷타임 (시:분:초)"],["gun","건타임 (선택)"]]) field(key,title,type);
+    // 261207TT002C_FIX02: 등록은 직접 입력으로 시작하며 배번호와 회차도 직접 작성한다.
+    for(const [key,title,type] of [["name","대회명"],["edition","회차"],["date","대회일","date"],["course","참가 종목"],["bib","배번호"],["net","넷타임 (시:분:초)"],["gun","건타임 (선택)"]]) field(key,title,type);
     for(const k of ["name","date","course","net"]) inputs[k].required=true;
     const files=field("upload","사진 선택 (최대 5장)","file");files.accept="image/jpeg,image/png";files.multiple=true;
     const cover=el("select"),coverLabel=el("label","대표 사진");cover.setAttribute("aria-label","대표 사진");coverLabel.append(cover);form.append(coverLabel);coverLabel.hidden=true;
     files.onchange=()=>{cover.replaceChildren(); Array.from(files.files).forEach((f,i)=>cover.add(new Option(f.name,String(i))));coverLabel.hidden=!files.files.length;};
     const memo=field("memo","레이스 메모","textarea"),counter=el("small","0 / 300바이트");
+    memo.rows=4;
     memo.oninput=()=>{counter.textContent=new TextEncoder().encode(memo.value).length+" / 300바이트";};
     const submit=el("button","미리보기");form.append(counter,submit,localLink("취소","#records"),status);
-    let revision=0;function invalidate(){revision++;preview.replaceChildren();grid.classList.remove("previewing");}
+    const emptyCertificate=certificate();
+    preview.append(emptyCertificate);
+    let revision=0;
+    function invalidate(){
+      revision++;
+      if(grid.classList.contains("previewing"))preview.replaceChildren(emptyCertificate);
+      grid.classList.remove("previewing");
+    }
     form.addEventListener("input",invalidate);
     form.onsubmit=async e=>{
       e.preventDefault();invalidate();const rev=revision;
@@ -101,8 +91,6 @@
         if(photos.length) photos.unshift(...photos.splice(Number(cover.value),1));
         const urls=await Promise.all(photos.map(f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error("사진 읽기 실패"));reader.readAsDataURL(f);})));
         const data=Object.fromEntries(Object.entries(inputs).filter(([k])=>k!=="upload").map(([k,v])=>[k,v.value]));
-        const choice=choices[Number(select.value)-1];
-        if(choice&&["name","edition","course"].every(k=>data[k]===choice[k]))data.target=choice.target;
         data.photos=urls.map(u=>u.split(",")[1]);
         const {result}=await api("/api/record-preview",data);
         if(rev!==revision||!form.isConnected)return;
@@ -180,14 +168,14 @@
     if(!(route.startsWith("#record")||["#dashboard","#reviews"].includes(route)))return;
     root.replaceChildren();
     try{
-      const [records,all]=await Promise.all([api("/api/records"),api("/api/dashboard-targets")]);if(token!==generation)return;
-      if(route==="#dashboard"){dashboard(all,records);return;}
       // 261207TT002C_FIX01: 시안 C의 아이콘을 등록 제목에만 표시한다.
       if(route==="#record-new"){
         const heading=el("h1","대회기록 등록");heading.className="record-entry-title";
         const icon=Object.assign(el("img"),{src:"/approved-002c/icon-record-entry.png",alt:""});
-        heading.prepend(icon);root.append(heading,editor(all));return;
+        heading.prepend(icon);root.append(heading,editor());return;
       }
+      const [records,all]=await Promise.all([api("/api/records"),api("/api/dashboard-targets")]);if(token!==generation)return;
+      if(route==="#dashboard"){dashboard(all,records);return;}
       root.append(el("h1","대회 기록"));
       if(route.startsWith("#record/")){const r=records.find(x=>x.id===route.slice(8));root.append(localLink("목록","#records"),r?detail(r):el("p","기록을 찾을 수 없습니다."));return;}
       root.append(localLink("기록 등록","#record-new"));const list=el("div");list.className="record-cards";list.append(...records.map(card));root.append(records.length?list:el("p","등록된 기록이 없습니다."));

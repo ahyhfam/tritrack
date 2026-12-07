@@ -5,7 +5,7 @@ TriTrack Project. (Ai 자동화)
 
 비공개 웹의 **Dashboard**에서 KST 기준 개최일·접수기간과 코스별 정원을 월별로 확인한다. 날짜를 확정할 수 없는 대회는 별도로 표시한다. 대회관리 상세의 ‘내가 신청한 대회’ 체크는 회차 단위로 보관한다. 장비 가격은 준비 중이다.
 
-**대회 기록**은 공개 조회가 허용된 기록표와 수기 입력을 지원한다. 공식 표는 실행 시 반복 지정한 정확한 HTTPS 주소(`--certificate-url`)에서만 가져온다. 지원 형식은 배번호와 넷타임 열이 있는 한국어 HTML 표다. 대회명·회차·대회일·종목·건타임 열이 있으면 함께 읽고, 부족한 값은 저장 전에 입력한다. 허용 URL의 기본 목록은 비어 있다. 사진은 JPEG/PNG 최대 5장(각 2MiB·1200만 화소), 메모는 UTF-8 300바이트까지다.
+**대회 기록**은 대회명·회차·일자·종목·배번호를 직접 입력한다. 넷타임은 필수이고 건타임은 선택이다. PC에서는 오른쪽에 빈 기록증 장식을 보여 주고 미리보기를 누르면 입력값을 표시한다. 모바일에서는 입력 폼 다음에 미리보기가 열린다. 확인 후 저장하며 네 줄 메모의 줄바꿈은 상세까지 유지된다. 사진은 JPEG/PNG 최대 5장(각 2MiB·1200만 화소), 메모는 UTF-8 300바이트까지다.
 
 Jenkins 수집 작업은 직접 빌드 원인으로 예약·수동을 구분하고, 결과 JSON을 비공개 파일에 원자적으로 저장할 수 있다.
 
@@ -45,7 +45,8 @@ python -m src.race_web --port 8040 --db "${WEB_DB:?웹 등록 DB 경로 필요}"
 flowchart LR
     Registry[대회관리 등록·확정값] --> Calendar[KST 월별 캘린더]
     Snapshot[공식 배치 스냅샷 읽기 전용] --> Calendar
-    Source[허용된 공식 표·수기 입력] --> Preview[넷타임·사진·메모 미리보기]
+    Source[직접 입력 폼] --> Preview[넷타임·사진·메모 미리보기]
+    Empty[PC 빈 기록증 · FIX01 원본 장식] --> Preview
     Preview --> Confirm[명시적 저장]
     Confirm --> DB[별도 비공개 records.sqlite]
     DB --> Detail[기록증·대표 사진·메모]
@@ -68,7 +69,7 @@ python -m tests.records_browser_smoke "$case_dir/captures"
 TRITRACK_TELEMETRY_DIR="$case_dir/logs" python -m src.race_web --db "$case_dir/registry" --fixture fixtures/cherry
 ```
 
-로컬 서버의 `/#dashboard`, `/#records`, `/#record-new`에서 확인한다. 브라우저 검증은 임시 DB·합성 대회와 단색 JPEG/PNG용 픽셀 데이터를 사용한다. 브라우저 캡처는 지정한 디렉터리에 남긴다.
+로컬 서버의 `/#dashboard`, `/#records`, `/#record-new`에서 확인한다. 브라우저 검증은 임시 DB·합성 대회와 단색 JPEG/PNG용 픽셀 데이터를 사용한다. 브라우저 캡처는 지정한 디렉터리에 남긴다. 등록 화면은 `registration-empty-1280.png`와 `registration-1280.png`에서 미리보기 전후를 비교하고, `registration-form-375.png`에서 모바일 직접 입력 폼을 확인한다.
 
 ```mermaid
 flowchart LR

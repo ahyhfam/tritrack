@@ -56,13 +56,26 @@ def run(directory, output):
         icon.evaluate("e=>e.decode()")
         assert icon.get_attribute("src")=="/approved-002c/icon-record-entry.png"
         assert icon.get_attribute("alt")==""
-        for key,value in dict(name=name,date=month+"-21",course="5K",net="00:29:18",bib="TEST-01",memo="합성 메모입니다.").items():
+        # 261207TT002C_FIX02: 승인된 빈 기록증과 직접 입력의 데스크톱·모바일 배치를 검증한다.
+        output.mkdir(parents=True,exist_ok=True)
+        empty=page.locator(".empty-certificate")
+        empty.wait_for()
+        assert empty.inner_text()==""
+        assert empty.bounding_box()["x"] >= page.locator("#personal form").bounding_box()["width"]
+        assert not page.locator(".record-input-modes,.record-import,#personal [name=url]").count()
+        assert not page.get_by_label("등록 대회 선택").count()
+        assert page.get_by_label("레이스 메모").get_attribute("rows")=="4"
+        empty.locator("img").evaluate("e=>e.decode()")
+        page.screenshot(path=str(output/"registration-empty-1280.png"),full_page=True)
+        for key,value in dict(name=name,date=month+"-21",course="5K",net="00:29:18",bib="TEST-01",memo="합성 메모입니다.\n두 번째 줄입니다.").items():
             page.locator(f'#personal [name="{key}"]').fill(value)
+        assert empty.inner_text()==""
         photo=BytesIO()
         Image.new("RGB",(480,240),"#a9c5d2").save(photo,"PNG")
         page.locator('[type=file]').set_input_files(dict(name="fixture.png",mimeType="image/png",buffer=photo.getvalue()))
         page.get_by_role("button",name="미리보기",exact=True).click()
         page.get_by_role("button",name="확인 후 저장").wait_for()
+        assert page.locator(".race-memo p").inner_text()=="합성 메모입니다.\n두 번째 줄입니다."
         assert "건타임" not in page.locator(".previewing > div").inner_text()
         assert page.locator(".previewing .record-certificate .certificate-medal").evaluate("e=>e.decode().then(()=>e.naturalWidth)") == 80
         output.mkdir(parents=True,exist_ok=True)
@@ -104,37 +117,41 @@ def run(directory, output):
                 page.screenshot(path=str(output/f"{filename}-{width}.png"),full_page=True)
         page.goto(base+"#record-new")
         page.get_by_role("heading",name="대회기록 등록").locator("img").evaluate("e=>e.decode()")
-        page.get_by_role("button",name="수기 입력",exact=True).click()
+        assert not empty.is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=str(output/"registration-form-375.png"),full_page=True)
-        page.get_by_role("button",name="기록 가져오기",exact=True).click()
-        page.get_by_label("공식 공개 기록증 URL").fill("https://example.org/unsupported")
-        page.get_by_label("배번호",exact=True).fill("T001")
-        page.get_by_label("레이스 메모").fill("가"*100)
-        page.get_by_role("button",name="공식 기록 가져오기").click()
-        page.get_by_role("status").filter(has_text="수기로 입력").wait_for()
-        assert page.get_by_label("레이스 메모").input_value()=="가"*100
-        assert not page.get_by_label("공식 공개 기록증 URL").is_visible()
-        page.get_by_role("button",name="기록 가져오기",exact=True).click()
-        page.get_by_label("공식 공개 기록증 URL").fill(guide)
-        html="<table><tr><th>배번호</th><th>대회명</th><th>대회일</th><th>종목</th><th>넷타임</th></tr><tr><td>T001</td><td>합성 기록표</td><td>"+month+"-21</td><td>5K</td><td>00:25:01</td></tr></table>"
-        with patch("src.race_certificate.PublicReader",return_value=lambda url:html):
-            page.get_by_role("button",name="공식 기록 가져오기").click()
-            page.get_by_role("status").filter(has_text="가져온 값").wait_for()
+        for key,value in dict(name="합성 기록표",date=month+"-21",course="5K",net="00:25:01",bib="T001").items():
+            page.locator(f'#personal [name="{key}"]').fill(value)
+        memo300="가"*99+"\n"+"ab"
         upload=page.locator("#personal [type=file]")
         files=[dict(name=f"shape-{i}.png",mimeType="image/png",buffer=photo.getvalue()) for i in range(6)]
         upload.set_input_files(files)
         preview_button=page.get_by_role("button",name="미리보기",exact=True)
         preview_button.click();page.get_by_role("status").filter(has_text="최대 5장").wait_for()
         upload.set_input_files(files[:5]);page.get_by_label("대표 사진",exact=True).select_option("4")
-        page.get_by_label("레이스 메모").fill("가"*100+"a")
+        page.get_by_label("레이스 메모").fill(memo300+"a")
         preview_button.click();page.get_by_role("status").filter(has_text="300바이트").wait_for()
-        page.get_by_label("레이스 메모").fill("가"*100)
+        page.get_by_label("레이스 메모").fill(memo300)
         preview_button.click();page.get_by_role("button",name="확인 후 저장").wait_for()
         assert not page.locator("#personal form").is_visible()
         page.screenshot(path=str(output/"registration-preview-375.png"),full_page=True)
         page.get_by_role("button",name="확인 후 저장").click();page.wait_for_url("**/#record/*")
         page.reload();page.get_by_role("heading",name="합성 기록표").wait_for()
+        assert page.locator(".race-memo p").inner_text()==memo300
         assert page.locator(".thumb").count()==5
+        # 261207TT002C_FIX02: 이전 가져오기 API와 연결된 기록의 원본 링크도 계속 조회할 수 있다.
+        result_table="<table><tr><th>배번호</th><th>넷타임</th></tr><tr><td>T001</td><td>00:25:01</td></tr></table>"
+        with patch("src.race_certificate.PublicReader",return_value=lambda url:result_table):
+            imported=page.request.post(base+"api/record-import",data={"url":guide,"bib":"T001"}).json()["result"]
+        legacy=dict(imported,target=1,edition="1",name=name,date=month+"-21",course="5K")
+        ticket=page.request.post(base+"api/record-preview",data=legacy).json()["result"]
+        saved=page.request.post(base+"api/record-save",data=dict(data=legacy,key=ticket["key"],ticket=ticket["ticket"])).json()["result"]
+        linked=next(r for r in page.request.get(base+"api/records").json() if r["id"]==saved)
+        assert linked["target"]==1 and linked["url"]==guide
+        page.goto(base+"#record/"+saved)
+        original=page.get_by_role("link",name="원본 보기")
+        original.wait_for()
+        assert original.get_attribute("href")==guide
         page.goto(base+"#manage");page.get_by_role("heading",name="대회 관리",exact=True).wait_for()
         browser.close();server.shutdown()
         assert not errors, errors
