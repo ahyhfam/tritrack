@@ -69,3 +69,15 @@ header nav a{display:inline-flex;align-items:center;min-height:44px}
     padding-inline-start:0;
   }
 }
+
+/* 261207TT002C: the approved Dashboard A wordmark and riverside image are separate, undistorted layers. */
+.masthead{background:linear-gradient(180deg,#f5effd 0%,#f0e7fc 76%,#efe4fb 100%)}
+.masthead-inner{position:relative;display:flex;align-items:center;height:clamp(86px,12vw,148px);max-width:var(--content-width);margin-inline:auto;padding-inline:calc(var(--page-gutter) + var(--panel-padding) + var(--panel-border));overflow:hidden;isolation:isolate}
+.masthead .brand{position:relative;margin:0;width:clamp(116px,18vw,220px);max-width:47%;z-index:1}
+.masthead .brand-mark{display:block;width:100%;height:auto}
+.masthead .hero-art{position:absolute;right:0;top:50%;transform:translateY(-50%);width:min(77%,858px);height:auto;max-width:none;mask-image:linear-gradient(to right,transparent,#000 20%)}
+@media(max-width:540px){.masthead-inner{padding-inline:var(--page-gutter)}.masthead .hero-art{width:78%}header nav a:first-child{padding-inline-start:0}}
+
+/* 261207TT002C_FIX01: 시안 A의 실제 글씨 폭에 맞추고 동일 원본 워드마크를 유지한다. */
+.masthead .brand{width:18.3%;max-width:260px}
+@media(max-width:540px){.masthead .brand{width:36.8%;max-width:164px}}
