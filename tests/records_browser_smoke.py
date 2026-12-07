@@ -51,6 +51,16 @@ def run(directory, output):
         page.on("pageerror",lambda error:errors.append(str(error)))
         base=f"http://127.0.0.1:{server.server_port}/"
         page.goto(base+"#record-new")
+        # 261207TT002C_FIX05: 명시적 등록 이전·이후의 실제 저장 요청 수와 첫 화면 접근성을 확인한다.
+        saves=[]
+        page.on("request",lambda request:saves.append(request.method) if request.url==base+"api/record-save" else None)
+        register=page.get_by_role("button",name="기록 등록",exact=True)
+        def check_preview(selector,memo,count):
+            expect(register).to_be_in_viewport(ratio=1)
+            expect(page.get_by_role("heading",name="저장 전 미리보기")).to_be_focused()
+            assert page.locator(".previewing "+selector+" + .race-memo p").inner_text()==memo
+            assert not page.locator(".previewing .record-hero,.previewing .thumb,.previewing .empty-photo").count()
+            assert len(saves)==count
         # 261207TT002C_FIX01: 시안 C의 제목 아이콘과 미리보기 공통 템플릿을 확인한다.
         icon=page.get_by_role("heading",name="대회기록 등록").locator("img")
         icon.evaluate("e=>e.decode()")
@@ -63,9 +73,9 @@ def run(directory, output):
         # 261207TT002C_FIX03: PC 장식의 순서와 무입력 상태를 확인한다.
         blank_photo=page.locator(".preview-placeholder.empty-photo")
         blank_memo=page.locator(".preview-placeholder.race-memo")
-        assert blank_photo.is_visible() and blank_memo.is_visible()
-        assert blank_memo.bounding_box()["y"] > blank_photo.bounding_box()["y"] > empty.bounding_box()["y"]
-        assert blank_photo.inner_text()==blank_memo.inner_text()==""
+        assert not blank_photo.count() and blank_memo.is_visible()
+        assert blank_memo.bounding_box()["y"] > empty.bounding_box()["y"]
+        assert blank_memo.inner_text()==""
         assert empty.inner_text()==""
         assert empty.bounding_box()["x"] >= page.locator("#personal form").bounding_box()["width"]
         assert not page.locator(".record-input-modes,.record-import,#personal [name=url]").count()
@@ -102,23 +112,35 @@ def run(directory, output):
         memo_input=page.get_by_label("레이스 메모")
         memo_value=memo_input.input_value()
         memo_input.fill("")
-        page.get_by_role("button",name="미리보기",exact=True).click()
-        page.get_by_role("button",name="확인 후 저장").wait_for()
-        assert blank_photo.is_visible() and blank_memo.is_visible()
+        page.get_by_role("button",name="미리보기 후 등록",exact=True).click()
+        page.get_by_role("button",name="기록 등록",exact=True).wait_for()
+        assert not blank_photo.count() and blank_memo.is_visible()
+        old_save=register.element_handle()
+        page.get_by_role("button",name="수정",exact=True).click()
+        old_save.evaluate("b=>b.click()")
+        assert not register.count() and not saves
         memo_input.fill(memo_value)
         photo=BytesIO()
         Image.new("RGB",(480,240),"#a9c5d2").save(photo,"PNG")
-        page.locator('input[name=upload]').set_input_files(dict(name="fixture.png",mimeType="image/png",buffer=photo.getvalue()))
-        page.get_by_role("button",name="미리보기",exact=True).click()
-        page.get_by_role("button",name="확인 후 저장").wait_for()
+        page.locator('input[name=upload]').set_input_files([dict(name=f"fixture-{i}.png",mimeType="image/png",buffer=photo.getvalue()) for i in range(5)])
+        page.get_by_role("button",name="미리보기 후 등록",exact=True).click()
+        page.get_by_role("button",name="기록 등록",exact=True).wait_for()
         assert not page.locator(".preview-placeholder").count()
-        assert page.locator(".record-hero").evaluate("img=>img.decode().then(()=>img.naturalWidth)") == 480
+        old_save=register.element_handle()
+        memo_input.fill(memo_value+"!")
+        old_save.evaluate("b=>b.click()")
+        assert not register.count() and not saves
+        memo_input.fill(memo_value)
+        page.get_by_role("button",name="미리보기 후 등록",exact=True).click()
+        check_preview(".record-certificate",memo_value,0)
         assert page.locator(".race-memo p").inner_text()=="합성 메모입니다.\n두 번째 줄입니다."
         assert "건타임" not in page.locator(".previewing > div").inner_text()
         assert page.locator(".previewing .record-certificate .certificate-medal").evaluate("e=>e.decode().then(()=>e.naturalWidth)") == 80
         output.mkdir(parents=True,exist_ok=True)
         page.screenshot(path=str(output/"registration-1280.png"),full_page=True)
-        page.get_by_role("button",name="확인 후 저장").click();page.wait_for_url("**/#record/*")
+        register.evaluate("b=>{b.click();b.click()}");page.wait_for_url("**/#record/*")
+        assert saves==["POST"]
+        expect(page.locator(".thumb")).to_have_count(5)
         detail=page.url
         app=page.request.post(base+"api/application",data=dict(id=1,edition=1,guide=guide,notice=notice,applied=True))
         assert app.ok
@@ -165,7 +187,7 @@ def run(directory, output):
         upload=page.locator("#personal input[name=upload]")
         files=[dict(name=f"shape-{i}.png",mimeType="image/png",buffer=photo.getvalue()) for i in range(6)]
         upload.set_input_files(files)
-        preview_button=page.get_by_role("button",name="미리보기",exact=True)
+        preview_button=page.get_by_role("button",name="미리보기 후 등록",exact=True)
         preview_button.click();page.get_by_role("status").filter(has_text="최대 5장").wait_for()
         upload.set_input_files(files[:5])
         cert_input.set_input_files(sample(600,260))
@@ -173,10 +195,12 @@ def run(directory, output):
         page.get_by_label("레이스 메모").fill(memo300+"a")
         preview_button.click();page.get_by_role("status").filter(has_text="300바이트").wait_for()
         page.get_by_label("레이스 메모").fill(memo300)
-        preview_button.click();page.get_by_role("button",name="확인 후 저장").wait_for()
+        preview_button.click();page.get_by_role("button",name="기록 등록",exact=True).wait_for()
         assert not page.locator("#personal form").is_visible()
+        check_preview(".uploaded-certificate",memo300,1)
         page.screenshot(path=str(output/"registration-preview-375.png"),full_page=True)
-        page.get_by_role("button",name="확인 후 저장").click();page.wait_for_url("**/#record/*")
+        register.evaluate("b=>{b.click();b.click()}");page.wait_for_url("**/#record/*")
+        assert saves==["POST","POST"]
         page.reload();cert_img.wait_for()
         private_path=cert_img.get_attribute("src")
         assert private_path.startswith("/record-certificate/")
@@ -204,6 +228,18 @@ def run(directory, output):
         original=page.get_by_role("link",name="원본 보기")
         original.wait_for()
         assert original.get_attribute("href")==guide
+        # 261207TT002C_FIX05: 실패 응답은 등록 버튼 근처에 표시하고 같은 미리보기에서 재시도할 수 있다.
+        page.goto(base+"#record-new")
+        for field,value in dict(name=name,date=month+"-21",course="5K",net="00:29:18").items():
+            page.locator(f'#personal [name="{field}"]').fill(value)
+        page.get_by_role("button",name="미리보기 후 등록",exact=True).click()
+        page.route("**/api/record-save",lambda route:route.fulfill(status=503,json={"error":"합성 저장 오류"}))
+        register.click()
+        expect(page.locator(".record-preview-actions [role=alert]")).to_have_text("합성 저장 오류")
+        expect(register).to_be_enabled()
+        page.get_by_role("button",name="수정",exact=True).click()
+        assert not register.count()
+        page.unroute("**/api/record-save")
         page.goto(base+"#manage");page.get_by_role("heading",name="대회 관리",exact=True).wait_for()
         browser.close();server.shutdown()
         assert not errors, errors

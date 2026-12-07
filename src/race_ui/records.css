@@ -63,8 +63,6 @@
 @media(max-width:700px){.record-grid>div:has(>.empty-certificate){display:none}}
 
 /* 261207TT002C_FIX03: 빈 사진 틀과 안전핀 메모는 PC 등록 영역에서만 공간을 차지한다. */
-.empty-photo{min-height:10rem}
-.empty-photo::after{content:"";display:block;min-height:8rem;border:1px solid #e1d8e2;border-radius:6px}
 .preview-placeholder.race-memo{min-height:8rem}
 .preview-placeholder.race-memo h2{min-height:2.5rem}
 @media(max-width:700px){.preview-placeholder{display:none}}
@@ -74,3 +72,9 @@
 .record-card .record-certificate{font-size:.8rem;pointer-events:none}
 .record-card .record-certificate img{height:auto;object-fit:contain}
 @media(max-width:700px){.record-grid:not(.previewing)>.editing-certificate{display:none}}
+/* 261207TT002C_FIX05: 미리보기 진입 시 등록·수정과 오류를 제목 바로 옆에 모은다. */
+.record-preview-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;scroll-margin-top:1rem}
+.record-preview-actions h2{margin:0 auto 0 0}
+.record-preview-actions [role="alert"]{flex-basis:100%;margin:0;color:#832d39}
+.record-preview-actions [role="alert"]:empty{display:none}
+.previewing .preview-placeholder.race-memo{display:block}

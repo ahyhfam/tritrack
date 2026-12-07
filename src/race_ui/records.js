@@ -51,25 +51,27 @@
     if(r.url){const original=link("원본 보기",r.url);original.className="certificate-original";box.append(original);}
     return box;
   }
-  // 261207TT002C_FIX03: 등록 미리보기에서만 값이 없는 사진·메모의 장식 자리를 유지한다.
-  function emptyPanel(kind) {
-    const panel=section("");
-    panel.classList.add("preview-placeholder",kind);
-    panel.setAttribute("aria-hidden","true");
-    if(kind==="race-memo")panel.dataset.artwork="memo-pins";
-    else panel.firstElementChild.remove();
+  // 261207TT002C_FIX05: 등록 미리보기와 저장된 상세에서 같은 배번호형 메모를 표시한다.
+  function memoCard(text) {
+    const panel=section(text ? "레이스 메모" : "");
+    panel.classList.add("race-memo");
+    panel.dataset.artwork="memo-pins";
+    if(text)panel.append(el("p",text));
+    else {
+      panel.classList.add("preview-placeholder");
+      panel.setAttribute("aria-hidden","true");
+    }
     return panel;
   }
-  function detail(r, keepEmpty=false) {
+  function detail(r) {
     const grid=el("div"), side=el("div"); grid.className="record-grid";
     grid.append(certificate(r),side);
     if(r.photos.length) {
       const box=section("대회 사진"), hero=el("img"); hero.src=r.photos[0];hero.alt="대회 사진 1";hero.className="record-hero";box.append(hero);
       if(r.photos.length>1)r.photos.forEach((src,i)=>{const b=button("사진 "+(i+1),()=>{hero.src=src;hero.alt=b.ariaLabel;});b.ariaLabel="사진 "+(i+1);const img=el("img");img.src=src;img.alt="";b.replaceChildren(img);b.className="thumb";box.append(b);});
       side.append(box);
-    } else if(keepEmpty)side.append(emptyPanel("empty-photo"));
-    if(r.memo){const box=section("레이스 메모");box.classList.add("race-memo");box.dataset.artwork="memo-pins";box.append(el("p",r.memo));side.append(box);}
-    else if(keepEmpty)side.append(emptyPanel("race-memo"));
+    }
+    if(r.memo)side.append(memoCard(r.memo));
     return grid;
   }
   function editor() {
@@ -121,25 +123,25 @@
     const memo=field("memo","레이스 메모","textarea"),counter=el("small","0 / 300바이트");
     memo.rows=4;
     memo.oninput=()=>{counter.textContent=new TextEncoder().encode(memo.value).length+" / 300바이트";};
-    const submit=el("button","미리보기");form.append(counter,submit,localLink("취소","#records"),status);
-    const blankPanels=[emptyPanel("empty-photo"),emptyPanel("race-memo")];
+    const submit=el("button","미리보기 후 등록");form.append(counter,submit,localLink("취소","#records"),status);
+    let saving=false;
     function values(){
       return Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.type!=="file").map(([k,v])=>[k,v.value]));
     }
-    preview.append(certificate(),...blankPanels);
+    preview.append(certificate(),memoCard(""));
     let revision=0;
     function invalidate(){
       revision++;
       const draft=values();
       const hasFields=["name","edition","date","course","bib","net","gun"].some(k=>draft[k]);
       const current=certificate(certificateUrl||hasFields ? {...draft,certificate:certificateUrl} : null);
-      preview.replaceChildren(current,...blankPanels);
+      preview.replaceChildren(current,memoCard(draft.memo));
       preview.classList.toggle("editing-certificate",!certificateUrl);
       grid.classList.remove("previewing");
     }
     form.addEventListener("input",invalidate);
     form.onsubmit=async e=>{
-      e.preventDefault();invalidate();const rev=revision;
+      e.preventDefault();if(saving)return;invalidate();const rev=revision;
       try{
         const photos=Array.from(files.files);
         if(photos.length>5||photos.some(f=>f.size>2097152)) throw Error("사진은 최대 5장, 한 장당 2MiB까지입니다.");
@@ -151,10 +153,27 @@
         data.photos=urls.map(u=>u.split(",")[1]);
         const {result}=await api("/api/record-preview",data);
         if(rev!==revision||!form.isConnected)return;
-        const save=button("확인 후 저장",async()=>{save.disabled=true;try{const {result:id}=await api("/api/record-save",{data,key:result.key,ticket:result.ticket});location.hash="#record/"+id;}catch(err){save.disabled=false;message.textContent=err.message;}});
-        const message=el("p");message.setAttribute("role","status");
-        preview.replaceChildren(el("h2","저장 전 미리보기"),detail({...result.record,photos:urls,certificate:selectedCertificate},true),button("수정",invalidate),save,message);
+        // 261207TT002C_FIX05: 상단에서 현재 미리보기만 한 번 등록하고 실패는 버튼 옆에 표시한다.
+        const heading=el("h2","저장 전 미리보기"),actions=el("div"),message=el("p");
+        heading.tabIndex=-1;actions.className="record-preview-actions";message.setAttribute("role","alert");
+        const edit=button("수정",()=>{invalidate();inputs.name.focus();});
+        edit.className="secondary";
+        const save=button("기록 등록",async()=>{
+          if(saving||rev!==revision||!save.isConnected)return;
+          saving=true;save.disabled=true;edit.disabled=true;form.inert=true;message.textContent="";
+          try{
+            const {result:id}=await api("/api/record-save",{data,key:result.key,ticket:result.ticket});
+            if(save.isConnected)location.hash="#record/"+id;
+          }catch(err){
+            saving=false;form.inert=false;save.disabled=false;edit.disabled=false;
+            message.textContent=err.message;
+          }
+        });
+        actions.append(heading,save,edit,message);
+        preview.replaceChildren(actions,certificate({...result.record,certificate:selectedCertificate}),memoCard(result.record.memo));
         grid.classList.add("previewing");status.textContent="";
+        heading.focus({preventScroll:true});
+        actions.scrollIntoView({block:"start"});
       }catch(err){status.textContent=err.message;}
     };
     grid.append(form,preview);return grid;
