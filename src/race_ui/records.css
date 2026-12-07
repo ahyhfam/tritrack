@@ -29,10 +29,6 @@
 .record-certificate h2{font-size:clamp(20px,3vw,30px);color:#311849;margin:8px 0 16px}
 .record-certificate .net-time{display:grid;gap:1px;background:#eee2ff;border-radius:9px;padding:12px;margin:14px auto;max-width:27rem}
 .net-time strong{font-size:clamp(28px,4vw,45px);line-height:1.1;font-variant-numeric:tabular-nums}
-.record-input-modes{display:flex;gap:6px;background:#eee6fc;border-radius:9px;padding:4px;margin-bottom:14px}
-.record-input-modes button{flex:1;color:#4c2c70;background:transparent;min-height:42px}
-.record-input-modes button[aria-pressed="true"]{color:#fff;background:#67389a}
-.record-import{border:1px solid #e5d9ee;border-radius:8px;padding:10px;margin-bottom:16px}
 .record-cards.recent-track{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:calc((100% - 36px) / 3);overflow-x:auto;scroll-snap-type:x proximity}
 .recent-track .record-card{scroll-snap-align:start}
 .recent-track img{height:114px;object-fit:cover;border-radius:6px;margin-bottom:6px}
@@ -60,3 +56,15 @@
 .record-certificate .certificate-original{display:inline-block;border:1px solid #ad86e1;border-radius:7px;padding:4px 10px;margin-top:6px;text-decoration:none}
 .record-entry-title{display:flex;align-items:center;gap:9px}
 .record-entry-title img{width:clamp(26px,4vw,36px);height:auto;flex:none}
+
+/* 261207TT002C_FIX02: PC 빈 기록증은 오른쪽에 두고 모바일은 입력 폼 한 열만 표시한다. */
+.empty-certificate{min-height:24rem}
+.record-grid textarea[name="memo"]{display:block;width:100%;resize:vertical;font:inherit}
+@media(max-width:700px){.record-grid>div:has(>.empty-certificate){display:none}}
+
+/* 261207TT002C_FIX03: 빈 사진 틀과 안전핀 메모는 PC 등록 영역에서만 공간을 차지한다. */
+.empty-photo{min-height:10rem}
+.empty-photo::after{content:"";display:block;min-height:8rem;border:1px solid #e1d8e2;border-radius:6px}
+.preview-placeholder.race-memo{min-height:8rem}
+.preview-placeholder.race-memo h2{min-height:2.5rem}
+@media(max-width:700px){.preview-placeholder{display:none}}
