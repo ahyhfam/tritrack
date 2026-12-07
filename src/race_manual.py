@@ -39,7 +39,8 @@ def resolved(batch, history):
                 if value is None or field in row["invalid"]:
                     continue
                 key = (row["course"], field)
-                record = dict(value=value, origin="운영 배치", source=row["sources"].get(field),
+                manual = any(i["field"] == field and i["status"] == "정상 · 수동 확인" for i in row.get("reviews",[]))
+                record = dict(value=value, origin="수동 확인" if manual else "운영 배치", source=row["sources"].get(field),
                               at=row["times"].get(field))
                 old = fields.get(key)
                 if old:

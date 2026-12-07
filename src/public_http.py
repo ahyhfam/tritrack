@@ -74,7 +74,9 @@ def request(url, remaining):
         conn = (HTTPSConnection if secure else HTTPConnection)(parts.hostname, port, timeout=5)
         conn._create_connection = connect
         try:
-            conn.request("GET", parts._replace(scheme="", netloc="", path=parts.path or "/").geturl())
+            target = parts._replace(scheme="", netloc="", path=parts.path or "/").geturl()
+            # 261207TT001U_FIX01: 공개 GET에 실제 수집 제품을 식별한다.
+            conn.request("GET", target, headers={"User-Agent": "TriTrack/1.0"})
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308):
                 location = response.getheader("Location")

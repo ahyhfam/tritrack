@@ -565,3 +565,91 @@ python -m pip install -r requirements.txt playwright
 python -m pytest -q
 python -m tests.manual_web_smoke
 ```
+
+## 261207TT001U 공식 요강 수집과 항목별 검토
+
+예약 수집은 등록된 공개 주소의 HTTP 실패, 표의 필수 값 누락, 날짜 순서 오류와 공식 값 불일치를 구분한다. 요강 표에서 회차·종목·참가비·일시를 연결하고 신청 기간과 결제 기간을 구분한다. 연도나 시각이 생략된 신청 기간은 원문과 출처를 표시하고 확정 일시는 보류한다.
+
+```mermaid
+flowchart TD
+    U[등록된 공식 요강·공지] --> P[공개 목적지와 TLS를 검증하는 GET]
+    P -->|실패| F[HTTP 상태와 확인 필요 표시]
+    P -->|성공| E[회차·종목·표의 행과 열 검증]
+    E --> B[배치 SQLite에 값과 근거 기록]
+    B --> W[웹 목록의 요약과 상세의 공식 링크]
+    W --> D[사용자의 필드별 판단과 사유를 등록 SQLite에 저장]
+    D --> N[다음 예약 실행에서 최신 근거 조합 비교]
+    N -->|유효한 오기입 결정과 동일한 근거| M[해당 필드 수동 확인]
+    N -->|근거 변경·누락 또는 미결정| R[검토 유지]
+```
+
+경주 합성 사례는 격리 SQLite 두 개와 가짜 채널을 사용한다. Chromium에서 5K 접수 시작의 두 날짜·링크를 비교하고 요강 값을 선택해 사유를 저장한 후 다음 예약 배치를 실행한다. 운영 자격 증명은 필요하지 않다.
+
+```sh
+python -m pip install -r requirements.txt playwright
+# Chromium이 PATH에 있으면 해당 실행 파일을 사용한다.
+python -m pytest -q tests/test_field_review.py
+python -m pytest -q
+python -m tests.manual_web_smoke
+```
+
+### 261207TT001U_FIX01 공지의 회차와 HTTP 400 확인
+
+공지 표는 제목·본문 열 안에서 대회명과 연도 또는 회차가 함께 적힌 경우에만 회차 근거로 사용한다. 게시일·조회수·작성자를 이어 붙여 회차를 만들지 않는다. 제목 링크 안에 실제 새 회차가 있으면 기존과 같이 보류한다.
+
+```mermaid
+flowchart LR
+    A[등록된 요강·공지] --> B[검증된 공개 목적지에 GET]
+    B -->|HTTP 400| F[HTTP 실패 기록]
+    B -->|200| C[제목·본문과 표의 제목 열에서 회차 확인]
+    C -->|새 회차 또는 공식 값 충돌| R[확인 필요]
+    C -->|같은 회차| V[종목별 근거 보존]
+    V -->|접수 연도·시각 부족| U[접수 확정 보류]
+```
+
+공통 공개 GET은 제품 식별 헤더 `User-Agent: TriTrack/1.0`을 보낸다. 맥북 격리 검증에서 기존 요청은 요강·공지 모두 400이었고, `Connection: close`만 추가한 요강 요청도 400이었다. 제품 식별 헤더만 추가했을 때 두 주소 모두 200이었다. 같은 검증에서 실제 HTML은 2027 회차·3개 종목·대회일·참가비로 판정됐고, 접수 일정은 확인 필요로 남았다.
+
+`python -m pytest -q tests/test_fix01_notice_http.py`는 모의 소켓에서 직렬화한 GET의 제품 식별값과 요청 대상을 확인하고, 400·403·429·503이 그대로 호출자에게 전달되는지 검증한다.
+
+맥북 격리 체크아웃에서는 아래 코드로 공식 주소별로 공통 GET을 한 번씩 실행한다. 두 응답이 모두 성공하면 받은 HTML을 메모리에서 파싱한다.
+
+```sh
+python - <<'PY'
+from src.public_http import request
+from src.tritrack_public import generic_snapshot
+
+root = "https://daegumarathon.daegu.go.kr/kor/index.do?menu_id="
+pair = (root + "00001809", root + "00001824")
+pages = {}
+for url in pair:
+    try:
+        pages[url], _ = request(url, 1)
+        print("TriTrack", url, 200)
+    except (OSError, ValueError) as error:
+        print("TriTrack", url, getattr(error, "code", type(error).__name__))
+if len(pages) == 2:
+    edition, rows, reason, _ = generic_snapshot("대구마라톤", pair, pages.__getitem__)
+    print(edition, reason)
+    for course, row in rows.items():
+        print(course, {k: row.get(k) for k in ("race", "fee", "registration_periods", "start", "close")})
+PY
+```
+
+### 261207TT001U_FIX02 날짜형 신청기간
+
+공식 표에 접수 시각이 없으면 상세 화면은 차수·대상별 시작일과 마감일, **시각 미공개**를 표시한다. 날짜는 시각형 `start`·`close`와 별도로 `registration_dates`에 저장한다. 원문 기간, 두 날짜의 정밀도, 공식 URL 및 별도 연도 근거가 예약 결과·SQLite·API에 함께 남는다. 기존 원문만 있는 행과 시각형 일정도 읽을 수 있다.
+
+등록된 요강에 연도가 없으면 월·일을 표시하고 **연도 미확인**으로 남긴다. 같은 회차의 등록된 공식 공지에 차수·종목·완전한 시작일이 함께 있으면 대조하고 요일·대회일·날짜 순서를 검증한다. 등록 범위 밖의 자료는 자동 조회하지 않는다. 대구시 체육진흥과가 2026년 9월 21일 발표한 자료는 2027 대회의 종목별 접수 개시일을 10월 12일로 명시한다. 개별 종목의 마감일은 요강의 해당 신청 행에서 확인한다. [대구시 보도자료](https://www.gaok.or.kr/front/viewAritcle.do?bbsId=BBS_0130&nttId=45673)
+
+```mermaid
+flowchart LR
+    G[등록된 동일 회차 요강] --> P[병합 셀의 차수와 종목별 신청 행]
+    P --> D[날짜형 시작·마감과 원문]
+    N[등록 공지의 명시적 시작일] --> Y[연도·요일·순서 대조]
+    D --> Y
+    Y --> O[SQLite에 날짜 또는 월·일과 출처 저장]
+    O --> W[API와 웹 상세에 차수별 날짜·시각 미공개 표시]
+    O -->|기존 확정 기간과 다름| R[새 관측과 이전 확정값 별도 표시]
+```
+
+격리 재현은 `python -m pytest -q tests/test_registration_dates.py`로 실행한다. 테스트는 합성 HTML, 임시 SQLite 두 개, 루프백 웹 서버와 Chromium, 가짜 발송 함수를 사용한다. 전체 회귀는 `python -m pytest -q`, 기존 화면 검증은 `python -m tests.manual_web_smoke`로 실행한다.

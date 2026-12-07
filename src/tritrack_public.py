@@ -6,6 +6,7 @@ import re
 from urllib.error import HTTPError
 from urllib.parse import urljoin
 
+from .registration_dates import CONFLICT, YEAR_UNKNOWN, add_window, assessment, corroborate
 from .race_fields import fill, gaps, listed_fields, scoped_fields
 from .cherry_source import DATE, KST, LIST, Page, timestamp, detail_number
 from .tritrack_sources import GuidePage, Pending, FIXTURE, SOURCES, read_public, snapshot
@@ -44,6 +45,7 @@ class Sources:
             except (OSError, HTTPException, ValueError) as exc:
                 self.errors[url] = exc
                 status["status"] = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else "조회 실패"
+                exc.source_results = list(self.results.values())
                 raise
         return self.cache[url]
 
@@ -305,7 +307,7 @@ def public_snapshot(name, live, read=read_public, *, fixture=FIXTURE):
     at = datetime.now(KST).isoformat()
     for course, row in rows.items():
         row["evidence"] = {field: {"url": overrides.get((course, field), overrides.get(field, value_url)), "at": at}
-                           for field,value in row.items() if value is not None}
+                           for field,value in row.items() if value is not None and field not in ("comparisons","field_status")}
         if edition:
             row["evidence"]["edition"] = {"url": overrides.get("edition", value_url), "at": at}
         for field, proof in row["evidence"].items():
@@ -335,11 +337,19 @@ def public_snapshot(name, live, read=read_public, *, fixture=FIXTURE):
 
 def generic_snapshot(name, pair, read):
     sources = Sources(read, pair)
-    documents = [(url, GuidePage(sources.get(url)).text) for url in dict.fromkeys(pair)]
-    marker = r"(?:제(\d+)회\s*|(\d{4})\s*)" + re.escape(name) + r"(?=\s|$)"
-    editions = [{int(a or b) for a,b in re.findall(marker, text)} for _,text in documents]
+    from .guide_table import EditionText, GuideTables, extract
+    pages = {url: GuideTables(sources.get(url)) for url in dict.fromkeys(pair)}
+    documents = [(url,page.text) for url,page in pages.items()]
+    marker = r"(?:제\s*(\d+)\s*회\s*|(?<!\d)(\d{4})\s*)" + re.escape(name) + r"(?=$|[\s.,:;!?()\[\]·])"
+    # 261207TT001U_FIX01: 회차 검증에는 출처별 제목·본문 구간을 사용해 인접 메타데이터 결합을 막는다.
+    editions = [{int(a or b) for section in EditionText(sources.get(url)).sections
+                 for a,b in re.findall(marker, section)} for url,_ in documents]
     candidates = []
     for index, (url, text) in enumerate(documents):
+        edition, rows = extract(name,pages[url])
+        if edition and rows and editions[index] == {edition}:
+            candidates.append((url,edition,rows))
+            continue
         edition, rows = labelled_primary(name, text, "")
         if (edition and editions[index] == {edition} and
                 len(re.findall(r"대회일시\s*[:：]?\s*(" + DATE + ")", text)) == 1):
@@ -355,13 +365,38 @@ def generic_snapshot(name, pair, read):
     overrides = {}
     for (url,text), numbers in zip(documents, editions):
         if url != primary and numbers == {edition}:
-            fill(edition, rows, scoped_fields(text, rows), url, overrides)
+            corroborate(rows, EditionText(sources.get(url)).sections, marker, edition, url)
+            values = scoped_fields(text,rows)
+            for candidate_url, _, other_rows in candidates[1:]:
+                if url == candidate_url:
+                    for course,other in other_rows.items():
+                        for period in other.get("registration_dates",[]):
+                            add_window(rows[course],dict(period,source=url))
+                    values.update({(course,field):value for course,row in other_rows.items()
+                                   for field,value in row.items() if field in ("fee","start","close")})
+            for (course,field),value in values.items():
+                if rows[course].get(field) is not None:
+                    rows[course].setdefault("comparisons",{}).setdefault(field,[]).append(dict(url=url,value=value))
+                    if rows[course][field] != value:
+                        rows[course].setdefault("field_status",{})[field] = "근거 불일치"
+            fill(edition, rows, {k:v for k,v in values.items() if rows[k[0]].get(k[1]) is None}, url, overrides)
     for course, row in rows.items():
         evidence = {}
         for field in ("edition", "course", *row):
-            if field != "field_status":
+            if field not in ("comparisons","field_status"):
                 url = overrides.get((course,field),primary)
                 evidence[field] = dict(url=url, at=sources.results[url]["at"])
         row["evidence"] = evidence
     reason = "공식 자료 확인 필요" if gaps(edition, rows) or any(r.get("field_status") for r in rows.values()) else ""
+    if any("근거 불일치" in r.get("field_status",{}).values() for r in rows.values()):
+        reason = "종목별 보완 근거 불일치"
+    issues = set()
+    for row in rows.values():
+        for period in row.get("registration_dates", []):
+            period.setdefault("source",primary)
+        issue = assessment(row)
+        if issue:
+            issues.add(issue)
+    if not reason or reason == "공식 자료 확인 필요":
+        reason = next((v for v in (CONFLICT,"날짜 확인 필요","일반 신청기간 확인 필요",YEAR_UNKNOWN) if v in issues),reason)
     return edition, rows, reason, checks

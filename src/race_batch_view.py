@@ -69,14 +69,14 @@ def courses(raw, plan):
             raise ValueError("invalid course")
         # Generic pages use explicitly labelled course names.
         label = course if re.fullmatch(r"하프(?:코스)?|(?:4|5|10)(?:[kK](?:[mM])?)(?:코스|커플런| (?:고등부|중등부|초등부))?|초급\s*[12]|중급|상급|본접수", course) else "미확인"
-        if not plan.kind and re.fullmatch(r"[가-힣A-Za-z0-9 ]{1,24}", course):
+        if not plan.kind and re.fullmatch(r"[가-힣A-Za-z0-9 ]{1,24}(?:\([0-9.]+[kK][mM]\))?", course):
             label = course
         evidence = row.get("evidence", {})
         if not isinstance(evidence, dict):
             raise ValueError("invalid evidence")
         sources = {}
         times = {}
-        for field in ("edition","course","race","event_start","event_end","fee","start","close","start_text","general_close_text"):
+        for field in ("edition","course","race","event_start","event_end","fee","start","close","start_text","general_close_text","registration_periods","registration_dates"):
             proof = evidence.get(field)
             if isinstance(proof, dict):
                 url = safe_source(proof.get("url"), plan)
@@ -95,7 +95,21 @@ def courses(raw, plan):
         notes = {key: status for key, status in row.get("field_status", {}).items()
                  if key in ("fee", "start", "close", "race", "course")
                  and status in ("근거 불일치", "미공개", "확인 필요 · 마지막 확정값 유지")}
-        result.append(dict(course=label, race=kst(row.get("race")), event_start=calendar_day(row.get("event_start")),
+        reviews = [i for i in row.get("reviews",[]) if all(safe_source(p["url"],plan) for p in i["candidates"])]
+        periods = [v for v in row.get("registration_periods",[]) if isinstance(v,str) and len(v) <= 64]
+        # 261207TT001U_FIX02: API는 날짜 정밀도와 승인 출처를 함께 전달하고 구 데이터는 그대로 읽는다.
+        windows = [dict(p) for p in row.get("registration_dates",[]) if isinstance(p,dict)
+                   and safe_source(p.get("source"),plan) and ("year_source" not in p or safe_source(p["year_source"],plan))]
+        diagnostics = []
+        for field in sorted(gaps(1,{course:row}).get(course,set())):
+            raw = row.get(field)
+            category = "날짜 순서 오류" if field in ("start","close") and instant(raw) else "자료 누락·추출 실패"
+            if windows and field in ("start","close") and raw is None:
+                from .registration_dates import assessment
+                category = assessment(row) or category
+            diagnostics.append(dict(field=field,kind=category,value=raw if instant(raw) else None,
+                                    url=sources.get(field) or sources.get("course")))
+        result.append(dict(registration_dates=windows,diagnostics=diagnostics,periods=periods,reviews=reviews, course=label, race=kst(row.get("race")), event_start=calendar_day(row.get("event_start")),
                            event_end=calendar_day(row.get("event_end")), start=start, close=close,
                            general_close=general if isinstance(general,str) and re.fullmatch(r"\d{1,2}월\s*\d{1,2}일",general) else None,
                            fee=fee if type(fee) is int and fee >= 0 else None, notes=notes, sources=sources, times=times,
@@ -111,7 +125,11 @@ def short_reason(status, reason):
             return reason
         return "수집 실패"
     if status == "확인 필요":
-        for phrase in ("근거 불일치", "미공개", "추출 실패", "회차 확인 필요"):
+        if re.fullmatch(r"[가-힣A-Za-z0-9 ]{1,24} (접수 시작일|접수 마감일|참가비) (자료 누락|날짜 순서 오류|값 불일치|다시 확인 필요)", reason or ""):
+            return reason
+        if reason in ("접수 연도 미확인","접수기간 근거 불일치","날짜 확인 필요","일반 신청기간 확인 필요"):
+            return reason
+        for phrase in ("근거 불일치", "미공개", "날짜 순서 오류", "자료 누락·추출 실패", "추출 실패", "회차 확인 필요"):
             if phrase in (reason or ""):
                 return phrase
         return "공식 자료 확인 필요"
@@ -165,6 +183,10 @@ def snapshot(path, targets, *, saving=False):
                     result = dict(status=status, at=kst(row[4]), reason=short_reason(status,row[5]),
                                   observed=courses(row[6],plan) if status in ("성공","확인 필요") else [],
                                   confirmed=courses(prior[1],plan) if prior else [], edition=prior[0] if prior else None)
+                    if types.get("latest_source_failures") == "table":
+                        result["failures"] = [dict(url=url,kind=kind,at=kst(at)) for url,kind,at in db.execute(
+                            "SELECT url,kind,at FROM latest_source_failures WHERE target=?",(key,))
+                            if safe_source(url,plan) and re.fullmatch(r"HTTP [45]\d\d|조회 실패|추출 실패",kind)]
                 results[key] = result
         return results
     except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError, AttributeError, RecursionError, OverflowError):

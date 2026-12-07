@@ -59,6 +59,16 @@ def snapshot(name, live, read=read_public, layout=None, overrides=None):
             return read(guide if url == GUIDE else LIST)
         edition, rows, issues = collect(cherry_page if live else fixture_reader(FIXTURE), "접수|참가비|일정",
                                         gaps_only=overrides is not None, overrides=overrides)
+        if overrides is not None and edition and any(issues.values()) and all(" 확인: 요강 " in message for entries in issues.values() for _,message in entries):
+            for course,row in rows.items():
+                for field, proofs in row.get("comparisons",{}).items():
+                    if any(p["value"] != row[field] for p in proofs):
+                        row.setdefault("field_status",{})[field] = "근거 불일치"
+            return edition, rows, "종목별 보완 근거 불일치"
+        if overrides is not None and edition and any(issues.values()):
+            messages = [msg for entries in issues.values() for _,msg in entries]
+            reason = "날짜 순서 오류" if any("순서" in msg for msg in messages) else "자료 누락·추출 실패"
+            return edition, rows, reason
         return (None if any(issues.values()) else edition), rows, "종목 일정 근거 불일치" if any(issues.values()) else ""
     if live:
         guide_parser = GuidePage if layout in ("서울하프마라톤", "양평마라톤") else Page

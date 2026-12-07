@@ -8,7 +8,8 @@ from .observability import WebMetrics
 from pathlib import Path
 
 from .race_batch_view import snapshot
-from .race_manual import Manual, public_snapshot, resolved
+from .race_manual import Manual, public_snapshot
+from .race_review import apply_history, decide
 from .race_manager import Busy, Manager, SourceChange
 
 ASSETS = Path(__file__).with_name("race_ui")
@@ -75,7 +76,7 @@ def handler(manager, batch_db=None, collector=public_snapshot):
                 results = snapshot(batch_db, targets)
                 for target in targets:
                     target["production"] = results[target["id"]]
-                    target["confirmed"] = resolved(target["production"], [h for h in target["history"] if h["mode"] == "manual"])
+                    apply_history(target)
                 return self.send(200, targets)
             # 261206TT009U_FIX02: 두 승인 PNG만 고정 로컬 경로로 제공한다.
             asset = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
@@ -97,6 +98,8 @@ def handler(manager, batch_db=None, collector=public_snapshot):
                 data = json.loads(self.rfile.read(size))
                 if self.path == "/api/targets":
                     result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"), data.get("confirmation"), data.get("sport"))
+                elif self.path == "/api/review":
+                    result = decide(manager,batch_db,data)
                 elif self.path == "/api/delete":
                     result = manager.delete(data["id"])
                 elif self.path == "/api/refresh":
