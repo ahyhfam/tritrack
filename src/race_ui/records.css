@@ -1,0 +1,62 @@
+#personal{color:#37273e}#personal .panel{margin:12px 0;background:#fffdff;border-color:#e1d8e2}
+.record-grid,.record-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}.record-grid>*{min-width:0}.record-cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+.record-card{display:grid;padding:14px;background:white;border:1px solid #ddd1df;border-radius:8px;text-decoration:none}.record-card img,.record-hero{width:100%;max-height:340px;object-fit:contain}.thumb img{height:44px;width:54px;object-fit:cover}.thumb{padding:3px;margin:4px}
+.race-memo h2{background:#785683;color:white;padding:7px;text-align:center}.race-memo p{white-space:pre-wrap}.month-controls{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center}.month-grid>div{min-height:68px;border:1px solid #eee6ed;text-align:left;padding:3px}.month-grid a,.record-panel div>a{display:block}.month-grid a{font-size:12px;overflow-wrap:anywhere}.window{background:#efe5f1;border-left:2px solid #946b98}.record-panel progress{accent-color:#886799}.record-grid form textarea,.record-grid form select{max-width:100%;width:100%}.record-grid form a{margin-left:15px}
+@media(prefers-reduced-motion:no-preference){.record-panel{animation:appear .2s ease}@keyframes appear{from{opacity:.6}to{opacity:1}}}
+@media(max-width:700px){.record-grid{grid-template-columns:1fr;gap:2px}.previewing>form{display:none}.record-cards{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}.record-card{flex:0 0 78%;scroll-snap-align:start}.month-grid>div{min-height:44px}.month-grid a{font-size:10px}}
+
+.month-grid .window{display:block;line-height:18px;height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#e6d6ee;border-left:0;padding-inline:2px;text-decoration:none}
+.month-grid .continuation{color:transparent}.month-grid .continuation:focus-visible{color:inherit}
+.record-grid .record-grid{grid-template-columns:1fr}
+
+/* 261207TT002C: Dashboard A icons and shoe, and Detail B memo pins, are original raster crops. */
+.record-panel h2[data-title-asset]{display:flex;align-items:center;gap:8px}
+.record-panel h2[data-title-asset]::before{content:"";display:block;width:24px;height:24px;flex:none;background-position:center;background-size:contain;background-repeat:no-repeat;mix-blend-mode:multiply}
+.record-panel h2[data-title-asset="calendar"]::before{background-image:url("/approved-002c/icon-calendar.png")}
+.record-panel h2[data-title-asset="capacity"]::before{background-image:url("/approved-002c/icon-quotas.png")}
+.record-panel h2[data-title-asset="registration"]::before{background-image:url("/approved-002c/icon-registration.png")}
+.record-panel h2[data-title-asset="equipment"]::before{width:34px;background-image:url("/approved-002c/icon-gear.png")}
+.record-panel h2[data-title-asset="recent"]::before{background-image:url("/approved-002c/icon-recent-records.png")}
+.record-panel[data-artwork="shoe"]{position:relative}
+.record-panel[data-artwork="shoe"] h2{padding-right:86px}
+.record-panel[data-artwork="shoe"]::after{content:"";position:absolute;top:7px;right:12px;width:80px;height:41px;background:url("/approved-002c/registration-shoe.png") center/contain no-repeat;mix-blend-mode:multiply;pointer-events:none}
+.race-memo h2{position:relative;background:#6c4194;border-radius:8px 8px 0 0;padding:10px 40px;color:#fff}
+.race-memo h2::before,.race-memo h2::after{position:absolute;top:-7px;content:"";width:39px;height:35px;background:center/contain no-repeat;pointer-events:none}
+.race-memo h2::before{left:5px;background-image:url("/approved-002c/memo-pin-left.png")}
+.race-memo h2::after{right:5px;background-image:url("/approved-002c/memo-pin-right.png")}
+#personal .race-memo{background:#fffaf7;border:1px dashed #ceb7d7}
+#personal .record-certificate{border:2px double #a88dc9;outline:1px solid #e4d5f7;outline-offset:-8px;text-align:center;padding:28px 18px}
+.record-certificate h2{font-size:clamp(20px,3vw,30px);color:#311849;margin:8px 0 16px}
+.record-certificate .net-time{display:grid;gap:1px;background:#eee2ff;border-radius:9px;padding:12px;margin:14px auto;max-width:27rem}
+.net-time strong{font-size:clamp(28px,4vw,45px);line-height:1.1;font-variant-numeric:tabular-nums}
+.record-input-modes{display:flex;gap:6px;background:#eee6fc;border-radius:9px;padding:4px;margin-bottom:14px}
+.record-input-modes button{flex:1;color:#4c2c70;background:transparent;min-height:42px}
+.record-input-modes button[aria-pressed="true"]{color:#fff;background:#67389a}
+.record-import{border:1px solid #e5d9ee;border-radius:8px;padding:10px;margin-bottom:16px}
+.record-cards.recent-track{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:calc((100% - 36px) / 3);overflow-x:auto;scroll-snap-type:x proximity}
+.recent-track .record-card{scroll-snap-align:start}
+.recent-track img{height:114px;object-fit:cover;border-radius:6px;margin-bottom:6px}
+@media(max-width:700px){.record-cards.recent-track{grid-auto-columns:78%}}
+.month-grid .window{background:#d3f3e2;color:#0b5341}
+.month-grid .continuation{color:transparent}
+.month-grid .continuation:focus-visible{color:#0b5341}
+.month-grid .race-day{background:#e9ddfd;color:#412060;margin-block:1px;border-radius:4px;padding-inline:3px;text-decoration:none}
+.registration-state{border-radius:8px;padding:9px 12px;margin-block:8px;background:#f3edfc}
+.registration-state.applied{background:#e8f4ef}
+.registration-state h3,.registration-state p{margin:0 0 4px}
+
+/* 261207TT002C_FIX01: 시안 B 장식은 픽셀 원본, 기록과 시각은 접근 가능한 HTML로 유지한다. */
+#personal .record-certificate{position:relative;isolation:isolate;background:#fcfaff;border:1px solid #d4c3ec;outline:1px solid #aa86df;outline-offset:-10px;padding:32px clamp(16px,5%,40px) 26px;border-radius:13px;color:#29173f}
+.record-certificate::before,.record-certificate::after{content:"";position:absolute;width:clamp(62px,24%,112px);aspect-ratio:1;pointer-events:none;background-position:center;background-size:contain;background-repeat:no-repeat;z-index:-1}
+.record-certificate::before{top:6px;left:6px;background-image:url("/approved-002c/certificate-ribbon-top.png")}
+.record-certificate::after{right:6px;bottom:6px;background-image:url("/approved-002c/certificate-ribbon-bottom.png")}
+.record-certificate .certificate-emblem{display:block;width:96px;height:auto;margin:0 auto 4px}
+.record-certificate h2{font-family:"Noto Serif CJK KR","AppleMyungjo",serif;letter-spacing:.04em}
+.record-certificate h3{margin:10px 0 6px}
+.record-certificate h3+p{margin-block:5px 10px}
+.record-certificate .certificate-medal{display:block;width:60px;height:auto;margin:13px auto 5px}
+.record-certificate .gun-time{display:grid;gap:0;font-size:13px}
+.record-certificate .gun-time strong{font-size:clamp(21px,3vw,31px);line-height:1.15;font-variant-numeric:tabular-nums}
+.record-certificate .certificate-original{display:inline-block;border:1px solid #ad86e1;border-radius:7px;padding:4px 10px;margin-top:6px;text-decoration:none}
+.record-entry-title{display:flex;align-items:center;gap:9px}
+.record-entry-title img{width:clamp(26px,4vw,36px);height:auto;flex:none}

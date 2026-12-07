@@ -1,0 +1,145 @@
+"""Run with python -m tests.records_browser_smoke OUTPUT_DIRECTORY."""
+from contextlib import closing
+from datetime import datetime
+from http.server import ThreadingHTTPServer
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+from unittest.mock import patch
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+from src.cherry_source import KST
+from src.race_manager import Manager
+from src.race_web import handler
+from src.tritrack import setup
+
+
+def run(directory, output):
+    os.environ["TRITRACK_TELEMETRY_DIR"] = str(directory/"logs")
+    manager = Manager(directory/"registry")
+    name, guide, notice = "강변 테스트런", "https://example.org/guide", "https://example.org/notice"
+    with patch("src.race_manager.resolve_public"):
+        key = manager.save(name,guide,notice,True)
+    month = datetime.now(KST).strftime("%Y-%m")
+    start = datetime.now(KST).replace(day=1)
+    from datetime import timedelta
+    rows = {}
+    for course in ("5K","10K"):
+        row = dict(course=course,race=month+"-21T09:00:00+09:00",start=(start-timedelta(days=2)).strftime("%Y-%m-%d")+"T00:00:00+09:00",close=month+"-20T18:00:00+09:00",fee=20000)
+        if course=="5K":
+            row["capacity"]=500
+        row["evidence"]={k:dict(url=guide,at=month+"-01T00:00:00+09:00") for k in row}
+        rows[course]=row
+    batch=directory/"fixture"
+    with closing(sqlite3.connect(batch)) as db, db:
+        setup(db,"production",[(key,name,1,guide,notice)])
+        db.execute("INSERT INTO editions VALUES(?,?,?)",(key,1,json.dumps(rows)))
+    with patch("src.race_manager.resolve_public"):
+        manager.save("일정 미확정 테스트런","https://example.org/other","https://example.org/news",True)
+    with ThreadingHTTPServer(("127.0.0.1",0),handler(manager,batch,certificate_urls=[guide])) as server, sync_playwright() as playwright:
+        thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+        browser=playwright.chromium.launch(executable_path=shutil.which("chromium"),args=["--no-sandbox"])
+        page=browser.new_page(viewport=dict(width=1280,height=900),reduced_motion="reduce");errors=[]
+        page.on("pageerror",lambda error:errors.append(str(error)))
+        base=f"http://127.0.0.1:{server.server_port}/"
+        page.goto(base+"#record-new")
+        # 261207TT002C_FIX01: 시안 C의 제목 아이콘과 미리보기 공통 템플릿을 확인한다.
+        icon=page.get_by_role("heading",name="대회기록 등록").locator("img")
+        icon.evaluate("e=>e.decode()")
+        assert icon.get_attribute("src")=="/approved-002c/icon-record-entry.png"
+        assert icon.get_attribute("alt")==""
+        for key,value in dict(name=name,date=month+"-21",course="5K",net="00:29:18",bib="TEST-01",memo="합성 메모입니다.").items():
+            page.locator(f'#personal [name="{key}"]').fill(value)
+        photo=BytesIO()
+        Image.new("RGB",(480,240),"#a9c5d2").save(photo,"PNG")
+        page.locator('[type=file]').set_input_files(dict(name="fixture.png",mimeType="image/png",buffer=photo.getvalue()))
+        page.get_by_role("button",name="미리보기",exact=True).click()
+        page.get_by_role("button",name="확인 후 저장").wait_for()
+        assert "건타임" not in page.locator(".previewing > div").inner_text()
+        assert page.locator(".previewing .record-certificate .certificate-medal").evaluate("e=>e.decode().then(()=>e.naturalWidth)") == 80
+        output.mkdir(parents=True,exist_ok=True)
+        page.screenshot(path=str(output/"registration-1280.png"),full_page=True)
+        page.get_by_role("button",name="확인 후 저장").click();page.wait_for_url("**/#record/*")
+        detail=page.url
+        app=page.request.post(base+"api/application",data=dict(id=1,edition=1,guide=guide,notice=notice,applied=True))
+        assert app.ok
+        for width in [1280,768,375]:
+            page.set_viewport_size(dict(width=width,height=900))
+            for route,title,filename in [(base+"#dashboard","월별 대회 캘린더","dashboard"),(detail,"대회 기록증","detail")]:
+                page.goto(route);page.get_by_role("heading",name=title,exact=True).wait_for()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                hero = page.locator(".masthead .hero-art")
+                hero.evaluate("img=>img.decode()")
+                assert hero.evaluate("img=>img.naturalWidth===690 && Math.abs(img.width/img.height-690/119)<.15")
+                mark=page.locator(".brand-mark")
+                assert mark.evaluate("e=>e.decode().then(()=>e.naturalWidth)")==196
+                ratio=mark.evaluate("e=>e.getBoundingClientRect().width/e.closest('.masthead-inner').getBoundingClientRect().width")
+                assert (.30 <= ratio <= .38) if width==375 else (.15 <= ratio <= .19)
+                if filename=="dashboard":
+                    assert page.get_by_text("500명",exact=False).count()
+                    assert "미공개" in page.locator("#personal").inner_text()
+                    assert page.locator("progress").count()==1
+                    assert page.locator('[data-artwork="shoe"]').evaluate('e => getComputedStyle(e, "::after").backgroundImage.includes("registration-shoe.png")')
+                    assert page.locator("[data-title-asset]").count() == 5
+                    assert page.get_by_role("heading",name="내가 신청한 대회").locator("xpath=following-sibling::div[1]").get_by_text(name).count()
+                    page.get_by_role("button",name="이전 달").click()
+                    page.locator(".window").first.wait_for()
+                    assert not page.locator("progress").count()
+                    page.get_by_role("button",name="다음 달").click()
+                    page.locator("progress").wait_for()
+                else:
+                    assert "건타임" not in page.locator("#personal").inner_text()
+                    page.locator(".record-hero").wait_for()
+                    assert page.locator(".record-certificate .certificate-emblem").evaluate("e=>e.decode().then(()=>e.naturalWidth)")==125
+                    assert page.locator(".record-certificate").evaluate('e=>getComputedStyle(e,"::before").backgroundImage.includes("certificate-ribbon-top.png")')
+                    assert page.locator(".race-memo h2").evaluate('e => getComputedStyle(e, "::before").backgroundImage.includes("memo-pin-left.png")')
+                page.screenshot(path=str(output/f"{filename}-{width}.png"),full_page=True)
+        page.goto(base+"#record-new")
+        page.get_by_role("heading",name="대회기록 등록").locator("img").evaluate("e=>e.decode()")
+        page.get_by_role("button",name="수기 입력",exact=True).click()
+        page.screenshot(path=str(output/"registration-form-375.png"),full_page=True)
+        page.get_by_role("button",name="기록 가져오기",exact=True).click()
+        page.get_by_label("공식 공개 기록증 URL").fill("https://example.org/unsupported")
+        page.get_by_label("배번호",exact=True).fill("T001")
+        page.get_by_label("레이스 메모").fill("가"*100)
+        page.get_by_role("button",name="공식 기록 가져오기").click()
+        page.get_by_role("status").filter(has_text="수기로 입력").wait_for()
+        assert page.get_by_label("레이스 메모").input_value()=="가"*100
+        assert not page.get_by_label("공식 공개 기록증 URL").is_visible()
+        page.get_by_role("button",name="기록 가져오기",exact=True).click()
+        page.get_by_label("공식 공개 기록증 URL").fill(guide)
+        html="<table><tr><th>배번호</th><th>대회명</th><th>대회일</th><th>종목</th><th>넷타임</th></tr><tr><td>T001</td><td>합성 기록표</td><td>"+month+"-21</td><td>5K</td><td>00:25:01</td></tr></table>"
+        with patch("src.race_certificate.PublicReader",return_value=lambda url:html):
+            page.get_by_role("button",name="공식 기록 가져오기").click()
+            page.get_by_role("status").filter(has_text="가져온 값").wait_for()
+        upload=page.locator("#personal [type=file]")
+        files=[dict(name=f"shape-{i}.png",mimeType="image/png",buffer=photo.getvalue()) for i in range(6)]
+        upload.set_input_files(files)
+        preview_button=page.get_by_role("button",name="미리보기",exact=True)
+        preview_button.click();page.get_by_role("status").filter(has_text="최대 5장").wait_for()
+        upload.set_input_files(files[:5]);page.get_by_label("대표 사진",exact=True).select_option("4")
+        page.get_by_label("레이스 메모").fill("가"*100+"a")
+        preview_button.click();page.get_by_role("status").filter(has_text="300바이트").wait_for()
+        page.get_by_label("레이스 메모").fill("가"*100)
+        preview_button.click();page.get_by_role("button",name="확인 후 저장").wait_for()
+        assert not page.locator("#personal form").is_visible()
+        page.screenshot(path=str(output/"registration-preview-375.png"),full_page=True)
+        page.get_by_role("button",name="확인 후 저장").click();page.wait_for_url("**/#record/*")
+        page.reload();page.get_by_role("heading",name="합성 기록표").wait_for()
+        assert page.locator(".thumb").count()==5
+        page.goto(base+"#manage");page.get_by_role("heading",name="대회 관리",exact=True).wait_for()
+        browser.close();server.shutdown()
+        assert not errors, errors
+
+
+if __name__=="__main__":
+    with TemporaryDirectory() as temporary:
+        run(Path(temporary),Path(sys.argv[1]))

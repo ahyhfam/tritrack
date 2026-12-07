@@ -77,8 +77,8 @@ def main():
                     expect(page.locator("footer")).to_contain_text("© TriTrack")
                     expect(page.get_by_role("button",name="전체",exact=True)).to_have_attribute("aria-pressed","true")
                     # 261206TT009U_FIX02: 너비별 승인 원본과 이미지 비율 및 헤더 링크를 검사한다.
-                    hero=page.locator(".masthead img")
-                    endpoint="/hero-original-desktop.png" if width > 540 else "/hero-original-mobile.png"
+                    hero=page.locator(".masthead .hero-art")
+                    endpoint="/approved-002c/hero-hangang.png"
                     expect(hero).to_have_js_property("complete",True)
                     assert hero.evaluate("e=>new URL(e.currentSrc).pathname")==endpoint
                     assert hero.evaluate("e=>e.naturalWidth>0 && Math.abs(e.width/e.height-e.naturalWidth/e.naturalHeight)<.09")

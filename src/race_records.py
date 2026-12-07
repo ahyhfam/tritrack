@@ -1,0 +1,135 @@
+"""Private records for the loopback web application."""
+import base64
+from contextlib import closing
+from datetime import date
+from io import BytesIO
+import json
+import re
+import secrets
+import os
+import sqlite3
+import hmac
+import hashlib
+from urllib.parse import urlsplit
+
+from PIL import Image, UnidentifiedImageError
+
+
+def validate_record(data):
+    record = {}
+    if data.get("target") is not None:
+        if type(data["target"]) is not int or data["target"] < 1:
+            raise ValueError("등록 대회를 확인하세요.")
+        record["target"] = data["target"]
+    for field in ("name", "edition", "course", "date", "bib", "net", "gun", "url", "memo"):
+        value = data.get(field, "")
+        if not isinstance(value, str) or len(value) > 2048:
+            raise ValueError("입력 값을 확인하세요.")
+        record[field] = value if field == "memo" else value.strip()
+    if not record["name"] or not record["course"]:
+        raise ValueError("대회명과 종목을 입력하세요.")
+    date.fromisoformat(record["date"])
+    for key in ("net", "gun"):
+        if key == "gun" and not record[key]:
+            continue
+        if not re.fullmatch(r"\d{1,3}:[0-5]\d:[0-5]\d", record[key]) or not any(c in "123456789" for c in record[key]):
+            raise ValueError("기록은 시:분:초 형식으로 입력하세요.")
+    if record["url"]:
+        url = urlsplit(record["url"])
+        if url.scheme != "https" or not url.hostname or url.username or url.password:
+            raise ValueError("공식 HTTPS 주소를 입력하세요.")
+    if len(record["memo"].encode()) > 300:
+        raise ValueError("메모는 UTF-8 300바이트까지 입력할 수 있습니다.")
+    photos = data.get("photos", [])
+    if not isinstance(photos, list) or len(photos) > 5:
+        raise ValueError("사진은 최대 5장입니다.")
+    checked = []
+    for photo in photos:
+        raw = base64.b64decode(photo, validate=True)
+        if len(raw) > 2 * 1024 * 1024:
+            raise ValueError("사진 한 장은 최대 2MiB입니다.")
+        try:
+            with Image.open(BytesIO(raw)) as image:
+                if image.format not in ("PNG", "JPEG") or image.width * image.height > 12000000:
+                    raise ValueError("JPEG/PNG, 최대 1200만 화소까지 지원합니다.")
+                image.load()
+                # Re-encode pixel data only, dropping uploaded location/EXIF metadata.
+                output = BytesIO()
+                image.convert("RGB").save(output, "JPEG", quality=85)
+                checked.append(output.getvalue())
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+            raise ValueError("이미지를 확인하세요.") from exc
+    return record, checked
+
+
+class Records:
+    def __init__(self, manager):
+        self.manager = manager
+        self.secret = secrets.token_bytes(32)
+
+    def connect(self):
+        path = self.manager.path.with_name(self.manager.path.name + ".records.sqlite")
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+        db = sqlite3.connect(path)
+        # A personal database must never initialize tables in an unrelated existing store.
+        identity = 0x54545243
+        if db.execute("PRAGMA application_id").fetchone()[0] == identity:
+            return db
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("PRAGMA application_id").fetchone()[0]
+            if current != identity:
+                if current or db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                    db.rollback()
+                    raise ValueError("개인 기록 전용 DB 경로를 확인하세요.")
+                db.execute(f"PRAGMA application_id={identity}")
+            db.execute("CREATE TABLE IF NOT EXISTS personal_application(target INTEGER, edition INTEGER, guide TEXT, notice TEXT, PRIMARY KEY(target,edition,guide,notice))")
+            db.execute("CREATE TABLE IF NOT EXISTS personal_record(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS personal_photo(record TEXT, position INTEGER, data BLOB, PRIMARY KEY(record,position))")
+
+        return db
+
+    def ticket(self, data, key):
+        raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+        return hmac.new(self.secret, key.encode() + raw, hashlib.sha256).hexdigest()
+
+    def preview(self, data):
+        record, _ = validate_record(data)
+        key = secrets.token_hex(16)
+        return dict(record=record, key=key, ticket=self.ticket(data, key))
+
+    def applied(self):
+        with closing(self.connect()) as db:
+            return set(map(tuple, db.execute("SELECT target,edition,guide,notice FROM personal_application")))
+
+    def application(self, data):
+        if type(data["applied"]) is not bool or type(data["edition"]) is not int or not data["edition"]:
+            raise ValueError("회차와 신청 여부를 확인하세요.")
+        key = (data["id"], data["edition"], data["guide"], data["notice"])
+        with closing(self.connect()) as db, db:
+            if data["applied"]:
+                db.execute("INSERT OR IGNORE INTO personal_application VALUES(?,?,?,?)", key)
+            else:
+                db.execute("DELETE FROM personal_application WHERE target=? AND edition=? AND guide=? AND notice=?", key)
+        return data["applied"]
+
+    def save(self, submission):
+        data, key, ticket = submission["data"], submission["key"], submission["ticket"]
+        if not re.fullmatch("[0-9a-f]{32}", key) or not hmac.compare_digest(self.ticket(data,key), ticket):
+            raise ValueError("입력값을 다시 미리보기 하세요.")
+        record, photos = validate_record(data)
+        with closing(self.connect()) as db, db:
+            if not db.execute("INSERT OR IGNORE INTO personal_record VALUES(?,?)", (key, json.dumps(record))).rowcount:
+                return key
+            db.executemany("INSERT INTO personal_photo VALUES(?,?,?)", ((key,i,p) for i,p in enumerate(photos)))
+        return key
+
+    def list(self):
+        with closing(self.connect()) as db:
+            rows = db.execute("""SELECT r.id,r.payload,count(p.position) FROM personal_record r
+                LEFT JOIN personal_photo p ON p.record=r.id GROUP BY r.id ORDER BY json_extract(r.payload,'$.date') DESC,r.rowid DESC""")
+            return [dict(json.loads(payload), id=key, photos=[f"/record-photo/{key}/{i}" for i in range(count)]) for key,payload,count in rows]
+
+    def photo(self, key, position):
+        with closing(self.connect()) as db:
+            return db.execute("SELECT data FROM personal_photo WHERE record=? AND position=?", (key,position)).fetchone()

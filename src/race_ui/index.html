@@ -1,11 +1,11 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>대회관리 · TriTrack</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>대회관리 · TriTrack</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><link rel="stylesheet" href="/records.css"><script defer src="/records.js"></script></head>
 <body><header>
 <!-- 261206TT009U_FIX02: 승인된 로고·물결·선수 그림을 재작화 없이 일체형 자산으로 표시한다. -->
-<div class="masthead"><a class="brand" aria-label="TriTrack" href="#dashboard"><picture>
-  <source media="(max-width: 540px)" srcset="/hero-original-mobile.png" width="390" height="95">
-  <img src="/hero-original-desktop.png" width="1036" height="166" alt="">
-</picture></a></div><nav aria-label="주 메뉴"><a href="#dashboard">Dashboard</a><a href="#manage">대회 관리</a><a href="#reviews">대회 후기</a></nav></header>
-<main><section id="placeholder" hidden><h1></h1><p>준비 중</p></section><section id="manage">
+<div class="masthead"><div class="masthead-inner">
+<img class="hero-art" src="/approved-002c/hero-hangang.png" width="690" height="119" alt="">
+<a class="brand" aria-label="TriTrack" href="#dashboard"><img class="brand-mark" src="/approved-002c/wordmark.png" width="196" height="63" alt=""></a>
+</div></div><nav aria-label="주 메뉴"><a href="#dashboard">Dashboard</a><a href="#manage">대회 관리</a><a href="#records">대회 기록</a></nav></header>
+<main><section id="personal" hidden></section><section id="placeholder" hidden><h1></h1><p>준비 중</p></section><section id="manage">
 <h1>대회 관리</h1><div class="layout"><section class="panel"><div class="toolbar"><h2>등록 대회 <span id="count">0</span></h2></div>
 <!-- 261206TT009U_FIX01: 선택 갱신은 필터 바로 옆 또는 아래에 둔다. -->
 <div class="list-actions"><div id="filter" class="filter" role="group" aria-label="종목 필터"></div><button id="refresh" disabled>정보 갱신</button></div><div class="scroll"><table class="registry"><thead><tr><th>선택</th><th>대회명</th><th>활성 상태</th><th>웹 수동 검증</th><th>운영 배치</th></tr></thead><tbody id="rows"></tbody></table></div><p id="empty">등록된 대회가 없습니다.</p></section>

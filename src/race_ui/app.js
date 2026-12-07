@@ -196,6 +196,11 @@ function details(t) {
     if(representative.source) summary.append(" ",link("확인 원문",representative.source));
   } else summary.append("미확인");
   box.append(summary,link("대회 요강 URL",t.guide)," · ",link("대회 공지 URL",t.notice));
+  if(edition){
+    const control=el("label"," 내가 신청한 대회"), input=el("input");input.type="checkbox";input.checked=t.applied;
+    input.onchange=async()=>{input.disabled=true;try{await api("/api/application",{id:t.id,guide:t.guide,notice:t.notice,edition,applied:input.checked});t.applied=input.checked;}catch(err){input.checked=t.applied;$("message").textContent=err.message;}finally{input.disabled=false;}};
+    control.prepend(input);box.append(control);
+  }
   if(records.length){
     box.append(el("h3","종목별 마지막 확정값"));
     const calendarRows=edition===t.production.edition ? t.production.confirmed || [] : [];
@@ -325,9 +330,9 @@ $("confirmPreview").onclick=async ()=>{
   finally{$("cancelPreview").disabled=false;}
 };
 function tab() {
-  const page=["#dashboard","#reviews"].includes(location.hash)?location.hash:"#manage";
+  const page=location.hash.startsWith("#record") || location.hash==="#reviews" ? "#records" : location.hash==="#dashboard" ? "#dashboard" : "#manage";
   if(page!=="#manage" && previewToken && !$("cancelPreview").disabled) cancelPreview();
-  $("manage").hidden=page!=="#manage"; $("placeholder").hidden=page==="#manage";
+  $("manage").hidden=page!=="#manage"; $("placeholder").hidden=true; $("personal").hidden=page==="#manage";
   for(const a of document.querySelectorAll("nav a")){
     if(a.hash===page){a.setAttribute("aria-current","page");$("placeholder").firstElementChild.textContent=a.textContent;}
     else a.removeAttribute("aria-current");

@@ -3,6 +3,10 @@ TriTrack Project. (Ai 자동화)
 
 ## 개요
 
+비공개 웹의 **Dashboard**에서 KST 기준 개최일·접수기간과 코스별 정원을 월별로 확인한다. 날짜를 확정할 수 없는 대회는 별도로 표시한다. 대회관리 상세의 ‘내가 신청한 대회’ 체크는 회차 단위로 보관한다. 장비 가격은 준비 중이다.
+
+**대회 기록**은 공개 조회가 허용된 기록표와 수기 입력을 지원한다. 공식 표는 실행 시 반복 지정한 정확한 HTTPS 주소(`--certificate-url`)에서만 가져온다. 지원 형식은 배번호와 넷타임 열이 있는 한국어 HTML 표다. 대회명·회차·대회일·종목·건타임 열이 있으면 함께 읽고, 부족한 값은 저장 전에 입력한다. 허용 URL의 기본 목록은 비어 있다. 사진은 JPEG/PNG 최대 5장(각 2MiB·1200만 화소), 메모는 UTF-8 300바이트까지다.
+
 Jenkins 수집 작업은 직접 빌드 원인으로 예약·수동을 구분하고, 결과 JSON을 비공개 파일에 원자적으로 저장할 수 있다.
 
 Grafana의 **TriTrack 운영 배치와 API** 대시보드는 운영 실수집, 내부 웹 요청, 외부 공식 출처 요청을 세 구역으로 표시한다. 상단 네 카드에서 최근 운영 배치의 대회 성공·실패, 종료 후 경과 시간, 종료 기록 수신 여부를 확인한다. 아래에는 소요 시간 추이와 웹 API 응답시간·느린 요청 비율 그래프가 있다. 예약·수동 필터를 적용하거나 배치·API·외부 출처 상세를 펼쳐 원인을 확인한다.
@@ -36,6 +40,35 @@ python -m src.race_web --port 8040 --db "${WEB_DB:?웹 등록 DB 경로 필요}"
 운영 열에 ‘등록 정보 변경’이 보이면 두 등록 목록의 주소를 대조한다. ‘미수집’은 대응하는 수집 자료가 없는 상태다. ‘조회 불가’이면 설정과 파일의 존재·읽기 권한·실수집 DB 유형을 확인하고 쓰기 잠금이 풀린 후 새로고침한다. 이때 웹 등록과 기존 수동 이력은 계속 사용할 수 있다.
 
 ## 구조
+
+```mermaid
+flowchart LR
+    Registry[대회관리 등록·확정값] --> Calendar[KST 월별 캘린더]
+    Snapshot[공식 배치 스냅샷 읽기 전용] --> Calendar
+    Source[허용된 공식 표·수기 입력] --> Preview[넷타임·사진·메모 미리보기]
+    Preview --> Confirm[명시적 저장]
+    Confirm --> DB[별도 비공개 records.sqlite]
+    DB --> Detail[기록증·대표 사진·메모]
+    DB --> Recent[대시보드 최근 기록·신청 상태]
+    UI[src/race_ui 공통 헤더·제목 자산 슬롯] --> Calendar
+    UI --> Detail
+```
+
+개인 DB는 웹 등록 DB와 같은 디렉터리의 `<등록 DB 파일명>.records.sqlite`이며 파일 생성 권한은 0600이다. 사진·메모는 이 파일에만 저장한다. 브라우저는 같은 루프백 서버의 사진 경로를 사용한다. 이번 작업의 원본 배너·장식 인계본은 다운로드 확인 전까지 적용 대기 상태다. 기존 배너는 `src/race_ui/hero-original-*.png`에 있고 제목·신발·안전핀 연결 위치는 `records.js`의 `data-title-asset`과 `data-artwork`다.
+
+### 격리 확인
+
+```bash
+python -m pip install -r requirements.txt
+case_dir=$(mktemp -d)
+TRITRACK_TELEMETRY_DIR="$case_dir/logs" python -m pytest -q
+python -m pip install playwright
+# PATH에서 chromium을 찾을 수 있는 환경에서 실행
+python -m tests.records_browser_smoke "$case_dir/captures"
+TRITRACK_TELEMETRY_DIR="$case_dir/logs" python -m src.race_web --db "$case_dir/registry" --fixture fixtures/cherry
+```
+
+로컬 서버의 `/#dashboard`, `/#records`, `/#record-new`에서 확인한다. 브라우저 검증은 임시 DB·합성 대회와 단색 JPEG/PNG용 픽셀 데이터를 사용한다. 브라우저 캡처는 지정한 디렉터리에 남긴다.
 
 ```mermaid
 flowchart LR
@@ -653,3 +686,7 @@ flowchart LR
 ```
 
 격리 재현은 `python -m pytest -q tests/test_registration_dates.py`로 실행한다. 테스트는 합성 HTML, 임시 SQLite 두 개, 루프백 웹 서버와 Chromium, 가짜 발송 함수를 사용한다. 전체 회귀는 `python -m pytest -q`, 기존 화면 검증은 `python -m tests.manual_web_smoke`로 실행한다.
+
+The shared hero, heading icons, registration shoe illustration and two memo pin images use the approved mockup crops under `src/race_ui/approved_002c`. See the manifest and validate files with `sha256sum -c SHA256SUMS` inside that directory. The HTTP handler exposes only fixed approved filenames. When testing through the private web proxy, its route policy must separately allow the explicit static assets and the authenticated records routes; do not publicly expose this local-only service.
+
+- **261207TT002C_FIX01, certificate and registration design:** Detail B's ribbon, emblem and medal and Registration C's heading icon are original mockup crops listed in the approved asset manifest. Detail and save preview share the certificate renderer; race metadata and times are real text, never part of the artwork. Check the wordmark ratio, both certificate views, and registration icon at 1280, 768 and 375 CSS pixels using `python -m tests.records_browser_smoke <capture-dir>`.
