@@ -140,7 +140,7 @@ def test_private_redirect(monkeypatch):
         status = 302
         def __init__(self,host,*args,**kwargs):
             opened.append(host)
-        def request(self,*args): pass
+        def request(self, method, path, *, headers): pass
         def getresponse(self): return self
         def getheader(self,name): return "https://another.example/guide"
         def close(self): pass
@@ -174,7 +174,7 @@ def test_same_host_redirect_rechecks_dns(monkeypatch):
     class Redirect:
         status = 301
         def __init__(self,*args,**kwargs): pass
-        def request(self,*args): pass
+        def request(self, method, path, *, headers): pass
         def getresponse(self): return self
         def getheader(self,name): return "/next"
         def close(self): pass

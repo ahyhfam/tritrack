@@ -145,6 +145,8 @@ def collect(load, notice_terms="접수|참가비", gaps_only=False, overrides=No
     has_detail = any(detail_number(urljoin(LIST, href)) for href, _ in listing.links)
     if "공지사항" not in listing.text or (not has_detail and (not count or count[1] != "0")):
         raise ValueError("공지 목록 구조 변경")
+    if gaps_only and edition and any(int(m[1]) > edition for _,title in listing.links if (m := re.search(EDITION,title))):
+        return None, rows, {c:[(LIST,"회차 확인 필요")] for c in rows}
     relevant = {}
     for href, title in listing.links:
         m = re.search(EDITION, title)
@@ -168,11 +170,12 @@ def collect(load, notice_terms="접수|참가비", gaps_only=False, overrides=No
         body = text.split(headline[0], 1)[1].split("연관링크")[0]
         if gaps_only and overrides is not None:
             from .race_fields import fill, scoped_fields
-            fill(edition, rows, scoped_fields(body, rows), url, overrides)
+            additions = {key:value for key,value in scoped_fields(body, rows).items() if rows[key[0]].get(key[1]) is None}
+            fill(edition, rows, additions, url, overrides)
             for course, row in rows.items():
                 if all(v is not None and v != "" for v in row.values()) and edition is not None:
                     issues[course] = [(u, r) for u, r in issues[course] if not r.startswith("필수 값 누락")]
-        check_notice(body, rows, issues, url)
+        check_notice(body, rows, issues, url, capture=gaps_only)
     return edition, rows, issues
 
 
@@ -187,7 +190,7 @@ NOTICE_FIELD = re.compile(
 PRICE = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)\s*원")
 
 
-def check_notice(body, rows, issues, url):
+def check_notice(body, rows, issues, url, capture=False):
     fields = list(NOTICE_FIELD.finditer(body))
     if not fields:
         raise ValueError("공지 상세 일정 구조 변경")
@@ -211,6 +214,8 @@ def check_notice(body, rows, issues, url):
             value = timestamp(segment) if re.match(DATE, segment) else None
             key = "close" if field_match["close"] else "start"
         for course in courses:
+            if capture:
+                rows[course].setdefault("comparisons", {}).setdefault(key, []).append(dict(value=value,url=url))
             compare(issues, rows, course, key, value, url)
 
 

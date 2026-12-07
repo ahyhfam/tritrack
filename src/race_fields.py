@@ -26,6 +26,13 @@ def gaps(edition, rows):
             fields.add("start")
         if row.get("close") != "선착순 마감" and (not close or (start and close < start) or (race and close > race)):
             fields.add("close")
+        # 261207TT001U_FIX02: 달력 날짜 근거는 시각형 필드와 독립적으로 검증한다.
+        if row.get("registration_dates"):
+            from .registration_dates import assessment, YEAR_UNKNOWN
+            if assessment(row) in ("", YEAR_UNKNOWN):
+                for field in ("start","close"):
+                    if row.get(field) is None:
+                        fields.discard(field)
         if not edition:
             fields.add("edition")
         if fields:
@@ -76,7 +83,7 @@ def fill(edition, rows, candidates, url, overrides):
     missing = gaps(edition, rows)
     for (course, key), value in candidates.items():
         row = rows[course]
-        if key not in missing.get(course, set()):
+        if key not in missing.get(course, set()) and row.get(key) is not None:
             if row[key] != value and value != "미공개":
                 row.setdefault("field_status", {})[key] = "근거 불일치"
             continue

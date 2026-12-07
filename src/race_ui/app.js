@@ -112,7 +112,10 @@ function courseTable(box, rows) {
   table.append(head);
   for (const r of rows) {
     const tr=el("tr");
-    for (const value of [r.course,r.race || [r.event_start,r.event_end].filter(Boolean).join(" ~ "),r.start,r.close,r.fee == null ? null : r.fee.toLocaleString("ko-KR")+"원"]) {
+    // 261207TT001U_FIX02: 차수별 날짜를 시각 변환 없이 표시한다.
+    const calendar = field => (r.registration_dates || []).map(p =>
+      p.phase+" "+p[field]+(p[field].length===5?" (연도 미확인)":"")+" · 시각 미공개").join(" / ");
+    for (const value of [r.course,r.race || [r.event_start,r.event_end].filter(Boolean).join(" ~ "),r.start || calendar("start"),r.close || calendar("close"),r.fee == null ? null : r.fee.toLocaleString("ko-KR")+"원"]) {
       tr.append(el("td",value?.includes("T") ? displayTime(value) : value || "미확인"));
     }
     table.append(tr);
@@ -121,15 +124,55 @@ function courseTable(box, rows) {
 }
 function batchDetails(box, batch) {
   box.append(el("h3","운영 배치"), el("p",[batch.status, batch.reason, batch.at && displayTime(batch.at)+" KST"].filter(Boolean).join(" · ")));
+  for(const failure of batch.failures || []) box.append(link(failure.kind+" · "+displayTime(failure.at)+" · 공식 출처",failure.url));
   for (const [heading, rows] of [["이번 관측",batch.observed],["마지막 확정값",batch.confirmed]]) {
     box.append(el("h4",heading + (rows === batch.confirmed && batch.edition ? " · "+batch.edition : "")));
     if (!rows?.length) box.append(el("p","자료 없음"));
     courseTable(box,rows || []);
     for (const r of rows || []) {
       const item=el("article",r.course);
+      if (rows === batch.observed) for (const review of r.reviews || []) {
+        const form=el("form");
+        form.append(el("h5",review.edition+"회 · "+r.course+" "+fields[review.field]+" · "+review.status));
+        if(review.at) form.append(el("p","조회 시각 "+displayTime(review.at)+" KST"));
+        form.append(el("p",review.kind+" · 대회일 "+displayTime(review.race)));
+        const choices=el("select"); choices.add(new Option("채택할 근거 선택",""));
+        review.candidates.forEach((p,i)=>{
+          const value=candidateValue(review.field,p.value);
+          form.append(link(value+" · 공식 출처",p.url),el("br"));
+          if (review.field==="start" && p.value && review.race && new Date(p.value)>new Date(review.race)) form.append(el("p","접수 시작일이 대회일 이후입니다."));
+          if(review.valid[i]) choices.add(new Option(value+" · "+p.url,i));
+        });
+        const action=el("select"),reason=el("input"),save=el("button","판단 저장");
+        for(const a of ["판단 선택","주최 측 오기입","배치 오류","판단 보류"]) action.add(new Option(a,a));
+        reason.placeholder="판단 사유"; reason.required=true;
+        if(review.reason) form.append(el("p",review.reason));
+        form.append(action,choices,reason,save);
+        form.onsubmit=async e=>{
+          e.preventDefault();
+          try {
+            await api("/api/review",{target:current,key:review.key,revision:review.revision,action:action.value,
+              choice:action.value==="주최 측 오기입" && choices.value!=="" ? Number(choices.value):null,reason:reason.value});
+            await reload();
+          } catch(error){alert(error.message);await reload();}
+        };
+        item.append(form);
+      }
+      if (rows === batch.observed) for(const d of r.diagnostics || []) {
+        item.append(el("p",(fields[d.field] || d.field)+" · "+d.kind+(d.value?" · "+displayTime(d.value):"")));
+        if(d.url) item.append(link("공식 자료",d.url));
+      }
+      for(const p of r.registration_dates || []) {
+        const evidence=el("p",p.phase+" · "+p.audience+" 신청 · "+p.start+" ~ "+p.close+
+          (p.precision==="month-day"?" · 연도 미확인":"")+" · 시각 미공개"+(p.issue?" · "+p.issue:"")+" · ");
+        evidence.append(link("공식 원문 "+p.raw,p.source));
+        if(p.year_source) evidence.append(" · ",link("연도 근거",p.year_source));
+        item.append(evidence);
+      }
+      if(!r.registration_dates?.length) for(const period of r.periods || []) item.append(el("p","접수기간 "+period+" (연도·시각 미확인)"));
       if (r.general_close) item.append(el("p","전체 마감 안내 "+r.general_close+" (연도 미확인)"));
       const sources = new Map();
-      const names = {...fields, course:"코스",edition:"회차",event_start:"행사 시작",event_end:"행사 종료",start_text:"접수 안내",general_close_text:"전체 마감"};
+      const names = {...fields, course:"코스",edition:"회차",event_start:"행사 시작",event_end:"행사 종료",start_text:"접수 안내",general_close_text:"전체 마감",registration_periods:"접수기간",registration_dates:"날짜형 신청기간"};
       for (const [key,note] of Object.entries(r.notes)) item.append(el("p",names[key]+" · "+note));
       for (const [key,url] of Object.entries(r.sources)) sources.set(url,[...(sources.get(url)||[]),names[key]]);
       for (const [url,labels] of sources) item.append(link(labels.join("·")+" 출처",url)," ");
@@ -155,7 +198,9 @@ function details(t) {
   box.append(summary,link("대회 요강 URL",t.guide)," · ",link("대회 공지 URL",t.notice));
   if(records.length){
     box.append(el("h3","종목별 마지막 확정값"));
-    courseTable(box,records.map(([course,r])=>({course,...Object.fromEntries(
+    const calendarRows=edition===t.production.edition ? t.production.confirmed || [] : [];
+    courseTable(box,records.map(([course,r])=>({course,
+      registration_dates:calendarRows.find(row=>row.course===course)?.registration_dates,...Object.fromEntries(
       Object.entries(r).map(([field,record])=>[field,record.conflict ? null : record.value]))})));
     for(const [course,r] of records) for(const [field,record] of Object.entries(r)){
       const item=el("p",course+" · "+fields[field]+" · ");
@@ -166,6 +211,11 @@ function details(t) {
       }
       box.append(item);
     }
+  }
+  if(t.review_history?.length) {
+    box.append(el("h3","항목별 판단 이력"));
+    for(const d of t.review_history) box.append(el("p",d.edition+"회 · "+d.course+" "+fields[d.field]+" · "+d.action+
+      " · "+d.reason+" · "+displayTime(d.at)+(d.selected?" · "+candidateValue(d.field,d.selected.value):"")));
   }
   box.append(el("h3","기존 웹 수집 일정"));
   if(!t.schedules.length) box.append(el("p","저장된 일정이 없습니다."));

@@ -60,6 +60,8 @@ class Manager:
                 from .race_enrollment import install
                 install(db)
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS review_decisions(id INTEGER PRIMARY KEY,target INTEGER,course TEXT,field TEXT,
+                    fingerprint TEXT,action TEXT,choice INTEGER,reason TEXT,at TEXT,payload TEXT);
                 CREATE TABLE IF NOT EXISTS batches(token TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS history(
                     id INTEGER PRIMARY KEY, target INTEGER NOT NULL, token TEXT NOT NULL,
@@ -210,6 +212,13 @@ class Manager:
                 row["supported"] = safe and self.source(row["guide"], row["notice"]) in self.supported_pairs
                 row["history"] = [{**json.loads(h["result"]), "at": h["at"], "mode": h["mode"]} for h in
                                   db.execute("SELECT * FROM history WHERE target=? ORDER BY id DESC", (i,))]
+                row["review_history"] = []
+                for entry in db.execute("SELECT * FROM review_decisions WHERE target=? ORDER BY id DESC",(i,)):
+                    item = json.loads(entry["payload"])
+                    row["review_history"].append(dict(id=entry["id"],key=entry["fingerprint"],
+                        edition=item["edition"],course=entry["course"],field=entry["field"],
+                        action=entry["action"],reason=entry["reason"],at=entry["at"],
+                        selected=item["candidates"][entry["choice"]] if entry["choice"] is not None else None))
                 row["schedules"] = []
                 if has_races:
                     for mode in ("fixture", "live"):

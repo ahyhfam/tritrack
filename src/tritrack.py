@@ -110,9 +110,20 @@ def save_edition(db, target, name, edition, rows, reason, guide, at, channel=Non
                         evidence[field] = prior["evidence"][field]
                     current["field_status"] = dict(current.get("field_status", {}))
                     current["field_status"][field] = "확인 필요 · 마지막 확정값 유지"
+    if previous:
+        for course, prior in old.items():
+            stored.setdefault(course, prior)
+    for current in stored.values():
+        for item in current.get("reviews", []):
+            field = item["field"]
+            if (item["status"] != "정상 · 수동 확인"
+                    and current.get("field_status", {}).get(field) != "확인 필요 · 마지막 확정값 유지"):
+                current.pop(field, None)
     db.execute("""INSERT INTO editions VALUES(?,?,?) ON CONFLICT(target,edition)
                   DO UPDATE SET details=excluded.details""", (target, edition, encode(stored)))
     # 261205TT005U_FIX01: 이미 지난 회차는 당일 시각까지 확인해 알림에서 제외한다.
+    if any(i["status"] != "정상 · 수동 확인" for row in rows.values() for i in row.get("reviews", [])):
+        return
     if not day or all(datetime.fromisoformat(row["race"]) <= datetime.fromisoformat(at) for row in rows.values()):
         return
     fields = dict(대상=target, 대회=name, 회차=edition, 출처=guide)
@@ -127,6 +138,10 @@ def save_edition(db, target, name, edition, rows, reason, guide, at, channel=Non
 
 
 def record_checks(db, target, checks):
+    db.execute("CREATE TABLE IF NOT EXISTS latest_source_failures(target INTEGER,url TEXT,kind TEXT,at TEXT)")
+    db.execute("DELETE FROM latest_source_failures WHERE target=?",(target,))
+    db.executemany("INSERT INTO latest_source_failures VALUES(?,?,?,?)",
+                   [(target,c["url"],c["status"],c["at"]) for c in checks if c["status"] != "조회"])
     db.executemany("INSERT OR REPLACE INTO source_checks VALUES(?,?,?,?)",
                    [(target, item["url"], item["at"], item.get("comparison", item["status"])) for item in checks])
 
@@ -187,7 +202,20 @@ def batch(db, live, collector=public_snapshot, now=None, channel=None, targets=N
                 before = db.execute("SELECT COALESCE(MAX(rowid),0) FROM previews").fetchone()[0]
                 # 261205TT005U_FIX01: 회차 저장과 알림을 같은 트랜잭션으로 처리한다.
                 record_checks(db, target, checks[0] if checks else [])
-                if adapter or not reason:
+                if scheduled:
+                    from .race_review import reconcile
+                    reason = reconcile(db, targets.registry, target, edition, rows, reason)
+                    if any(r.get("reviews") for r in rows.values()) and checks:
+                        failures = [s["status"] for s in checks[0] if s["status"] != "조회"]
+                        if failures:
+                            reason = reason or failures[0]
+                legacy_conflict = not scheduled and any(r.get("comparisons") and r.get("field_status") for r in rows.values())
+                # 261207TT001U_FIX02: 달라진 공식 날짜형 관측은 기존 확정 기간과 별도로 검토한다.
+                from .registration_dates import changed_confirmed_dates, CONFLICT
+                date_change = scheduled and not adapter and changed_confirmed_dates(db,target,edition,rows)
+                if date_change:
+                    reason = reason or CONFLICT
+                if (adapter or not reason) and not legacy_conflict and not date_change:
                     save_edition(db, target, adapter or name, edition, rows, reason, guide, at, channel)
                 if scheduled and channel:
                     db.execute("""CREATE TABLE IF NOT EXISTS delivery_versions(
