@@ -44,15 +44,25 @@
     if(r.url){const original=link("원본 보기",r.url);original.className="certificate-original";box.append(original);}
     return box;
   }
-  function detail(r) {
+  // 261207TT002C_FIX03: 등록 미리보기에서만 값이 없는 사진·메모의 장식 자리를 유지한다.
+  function emptyPanel(kind) {
+    const panel=section("");
+    panel.classList.add("preview-placeholder",kind);
+    panel.setAttribute("aria-hidden","true");
+    if(kind==="race-memo")panel.dataset.artwork="memo-pins";
+    else panel.firstElementChild.remove();
+    return panel;
+  }
+  function detail(r, keepEmpty=false) {
     const grid=el("div"), side=el("div"); grid.className="record-grid";
     grid.append(certificate(r),side);
     if(r.photos.length) {
       const box=section("대회 사진"), hero=el("img"); hero.src=r.photos[0];hero.alt="대표 사진";hero.className="record-hero";box.append(hero);
       if(r.photos.length>1)r.photos.forEach((src,i)=>{const b=button("사진 "+(i+1),()=>{hero.src=src;hero.alt=b.ariaLabel;});b.ariaLabel="사진 "+(i+1);const img=el("img");img.src=src;img.alt="";b.replaceChildren(img);b.className="thumb";box.append(b);});
       side.append(box);
-    }
+    } else if(keepEmpty)side.append(emptyPanel("empty-photo"));
     if(r.memo){const box=section("레이스 메모");box.classList.add("race-memo");box.dataset.artwork="memo-pins";box.append(el("p",r.memo));side.append(box);}
+    else if(keepEmpty)side.append(emptyPanel("race-memo"));
     return grid;
   }
   function editor() {
@@ -74,12 +84,12 @@
     memo.rows=4;
     memo.oninput=()=>{counter.textContent=new TextEncoder().encode(memo.value).length+" / 300바이트";};
     const submit=el("button","미리보기");form.append(counter,submit,localLink("취소","#records"),status);
-    const emptyCertificate=certificate();
-    preview.append(emptyCertificate);
+    const blankPanels=[certificate(),emptyPanel("empty-photo"),emptyPanel("race-memo")];
+    preview.append(...blankPanels);
     let revision=0;
     function invalidate(){
       revision++;
-      if(grid.classList.contains("previewing"))preview.replaceChildren(emptyCertificate);
+      if(grid.classList.contains("previewing"))preview.replaceChildren(...blankPanels);
       grid.classList.remove("previewing");
     }
     form.addEventListener("input",invalidate);
@@ -96,7 +106,7 @@
         if(rev!==revision||!form.isConnected)return;
         const save=button("확인 후 저장",async()=>{save.disabled=true;try{const {result:id}=await api("/api/record-save",{data,key:result.key,ticket:result.ticket});location.hash="#record/"+id;}catch(err){save.disabled=false;message.textContent=err.message;}});
         const message=el("p");message.setAttribute("role","status");
-        preview.replaceChildren(el("h2","저장 전 미리보기"),detail({...result.record,photos:urls}),button("수정",invalidate),save,message);
+        preview.replaceChildren(el("h2","저장 전 미리보기"),detail({...result.record,photos:urls},true),button("수정",invalidate),save,message);
         grid.classList.add("previewing");status.textContent="";
       }catch(err){status.textContent=err.message;}
     };

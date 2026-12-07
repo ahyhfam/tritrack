@@ -61,3 +61,10 @@
 .empty-certificate{min-height:24rem}
 .record-grid textarea[name="memo"]{display:block;width:100%;resize:vertical;font:inherit}
 @media(max-width:700px){.record-grid>div:has(>.empty-certificate){display:none}}
+
+/* 261207TT002C_FIX03: 빈 사진 틀과 안전핀 메모는 PC 등록 영역에서만 공간을 차지한다. */
+.empty-photo{min-height:10rem}
+.empty-photo::after{content:"";display:block;min-height:8rem;border:1px solid #e1d8e2;border-radius:6px}
+.preview-placeholder.race-memo{min-height:8rem}
+.preview-placeholder.race-memo h2{min-height:2.5rem}
+@media(max-width:700px){.preview-placeholder{display:none}}

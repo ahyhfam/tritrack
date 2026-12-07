@@ -60,6 +60,12 @@ def run(directory, output):
         output.mkdir(parents=True,exist_ok=True)
         empty=page.locator(".empty-certificate")
         empty.wait_for()
+        # 261207TT002C_FIX03: PC 장식의 순서와 무입력 상태를 확인한다.
+        blank_photo=page.locator(".preview-placeholder.empty-photo")
+        blank_memo=page.locator(".preview-placeholder.race-memo")
+        assert blank_photo.is_visible() and blank_memo.is_visible()
+        assert blank_memo.bounding_box()["y"] > blank_photo.bounding_box()["y"] > empty.bounding_box()["y"]
+        assert blank_photo.inner_text()==blank_memo.inner_text()==""
         assert empty.inner_text()==""
         assert empty.bounding_box()["x"] >= page.locator("#personal form").bounding_box()["width"]
         assert not page.locator(".record-input-modes,.record-import,#personal [name=url]").count()
@@ -70,11 +76,20 @@ def run(directory, output):
         for key,value in dict(name=name,date=month+"-21",course="5K",net="00:29:18",bib="TEST-01",memo="합성 메모입니다.\n두 번째 줄입니다.").items():
             page.locator(f'#personal [name="{key}"]').fill(value)
         assert empty.inner_text()==""
+        memo_input=page.get_by_label("레이스 메모")
+        memo_value=memo_input.input_value()
+        memo_input.fill("")
+        page.get_by_role("button",name="미리보기",exact=True).click()
+        page.get_by_role("button",name="확인 후 저장").wait_for()
+        assert blank_photo.is_visible() and blank_memo.is_visible()
+        memo_input.fill(memo_value)
         photo=BytesIO()
         Image.new("RGB",(480,240),"#a9c5d2").save(photo,"PNG")
         page.locator('[type=file]').set_input_files(dict(name="fixture.png",mimeType="image/png",buffer=photo.getvalue()))
         page.get_by_role("button",name="미리보기",exact=True).click()
         page.get_by_role("button",name="확인 후 저장").wait_for()
+        assert not page.locator(".preview-placeholder").count()
+        assert page.locator(".record-hero").evaluate("img=>img.decode().then(()=>img.naturalWidth)") == 480
         assert page.locator(".race-memo p").inner_text()=="합성 메모입니다.\n두 번째 줄입니다."
         assert "건타임" not in page.locator(".previewing > div").inner_text()
         assert page.locator(".previewing .record-certificate .certificate-medal").evaluate("e=>e.decode().then(()=>e.naturalWidth)") == 80
@@ -117,7 +132,8 @@ def run(directory, output):
                 page.screenshot(path=str(output/f"{filename}-{width}.png"),full_page=True)
         page.goto(base+"#record-new")
         page.get_by_role("heading",name="대회기록 등록").locator("img").evaluate("e=>e.decode()")
-        assert not empty.is_visible()
+        assert not empty.is_visible() and not blank_photo.is_visible() and not blank_memo.is_visible()
+        assert not empty.locator("..").is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=str(output/"registration-form-375.png"),full_page=True)
         for key,value in dict(name="합성 기록표",date=month+"-21",course="5K",net="00:25:01",bib="T001").items():
