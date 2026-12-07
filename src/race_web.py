@@ -12,7 +12,7 @@ from .race_batch_view import snapshot
 from .race_manual import Manual, public_snapshot
 from .race_review import apply_history, decide
 from .race_certificate import import_result
-from .race_records import Records
+from .race_records import Records, RecordConflict
 from .race_dashboard import add_capacities
 from .race_manager import Busy, Manager, SourceChange
 
@@ -128,7 +128,7 @@ def handler(manager, batch_db=None, collector=public_snapshot, certificate_urls=
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 # 261207TT002C_FIX04: 2MiB 여섯 장의 base64와 기존 JSON 여유 64KiB.
-                limit = 6 * 2796204 + 65536 if self.path in ('/api/record-preview','/api/record-save') else 65536
+                limit = 6 * 2796204 + 65536 if self.path in ('/api/record-preview','/api/record-save','/api/record-update') else 65536
                 if not 0 < size <= limit:
                     raise ValueError("요청 크기를 확인하세요.")
                 data = json.loads(self.rfile.read(size))
@@ -140,6 +140,8 @@ def handler(manager, batch_db=None, collector=public_snapshot, certificate_urls=
                     result = records.preview(data)
                 elif self.path == "/api/record-save":
                     result = records.save(data)
+                elif self.path in ("/api/record-update", "/api/record-delete"):
+                    result = records.change(data, delete=self.path == "/api/record-delete")
                 elif self.path == "/api/targets":
                     result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"), data.get("confirmation"), data.get("sport"))
                 elif self.path == "/api/review":
@@ -159,7 +161,7 @@ def handler(manager, batch_db=None, collector=public_snapshot, certificate_urls=
             # 261205TT004C_FIX01: 일반 저장과 원본 분리 확인 응답을 구분한다.
             except SourceChange as exc:
                 return self.send(409, {"change": exc.details})
-            except Busy as exc:
+            except (Busy, RecordConflict) as exc:
                 return self.send(409, {"error": str(exc)})
             except (ValueError, TypeError, KeyError, AttributeError) as exc:
                 return self.send(400, {"error": str(exc)})

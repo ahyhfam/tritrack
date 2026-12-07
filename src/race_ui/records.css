@@ -73,3 +73,10 @@
 .record-card .record-certificate img{height:auto;object-fit:contain}
 /* 261207TT002C_FIX06: 단일 등록 버튼 옆에 처리 상태와 오류를 줄바꿈해 표시한다. */
 .record-grid form [role="status"]{overflow-wrap:anywhere;color:#65394f}
+
+.record-list-heading,.record-list-heading nav{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.record-list-heading{justify-content:space-between}
+.record-list-heading nav a{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:0;height:34px;padding:0 12px;border-radius:8px;background:#7045a6;color:white;text-decoration:none}
+.record-list-heading nav a[aria-current]{border:1px solid #cbb9df;background:#f5effa;color:#603b89}
+.record-list-heading nav a[aria-current]::before{content:"☷";margin-right:5px}
+@media(max-width:600px){.record-list-heading nav a{height:40px}}

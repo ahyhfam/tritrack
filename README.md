@@ -5,7 +5,7 @@ TriTrack Project. (Ai 자동화)
 
 비공개 웹의 **Dashboard**에서 KST 기준 개최일·접수기간과 코스별 정원을 월별로 확인한다. 날짜를 확정할 수 없는 대회는 별도로 표시한다. 대회관리 상세의 ‘내가 신청한 대회’ 체크는 회차 단위로 보관한다. 장비 가격은 준비 중이다.
 
-**대회 기록**은 대회명·회차·일자·종목·배번호를 직접 입력한다. 넷타임은 필수이고 건타임은 선택이다. 등록 폼 작성 중 PC와 모바일에서 기록증 바로 아래에 레이스 메모를 표시한다. 메모가 비면 배번호형 카드 장식을 유지한다. 일반 대회사진은 저장 후 상세의 사진 모음에서 확인한다. 모바일에서는 폼 아래 기록증과 메모가 실시간으로 갱신된다. ‘기록 등록’을 한 번 누르면 내부 검증·티켓 발급을 거쳐 저장하고 상세로 이동하며 네 줄 메모의 줄바꿈은 상세까지 유지된다. 등록·상세·목록·대시보드는 업로드한 기록증 1장을 우선 표시하며, 없으면 직접 입력한 값으로 기본 기록증을 표시한다. 기록증은 교체·제거할 수 있고 대회 사진 모음은 별도로 최대 5장을 받는다. 모든 이미지는 JPEG/PNG, 각 2MiB·1200만 화소까지이며, 메모는 UTF-8 300바이트까지다.
+**대회 기록**은 대회명·회차·일자·종목·배번호를 직접 입력한다. 넷타임은 필수이고 건타임은 선택이다. 등록 폼 작성 중 PC와 모바일에서 기록증 바로 아래에 레이스 메모를 표시한다. 메모가 비면 배번호형 카드 장식을 유지한다. 일반 대회사진은 저장 후 상세의 사진 모음에서 확인한다. 모바일에서는 폼 아래 기록증과 메모가 실시간으로 갱신된다. ‘기록 등록’을 한 번 누르면 내부 검증·티켓 발급을 거쳐 저장하고 상세로 이동하며 네 줄 메모의 줄바꿈은 상세까지 유지된다. 등록·상세·목록·대시보드는 업로드한 기록증 1장을 우선 표시하며, 없으면 직접 입력한 값으로 기본 기록증을 표시한다. 기록증은 교체·제거할 수 있고 대회 사진 모음은 별도로 최대 5장을 받는다. JPEG/PNG 원본이 2MiB 또는 1200만 화소를 초과하면 브라우저에서 방향과 비율을 유지해 전송 한도 안으로 줄인다. 서버는 이미지를 재검증하고 메타데이터를 제거한다. 메모는 UTF-8 300바이트까지다. 상세에서 기존 값과 첨부를 불러와 수정·미리보기·저장하거나 대회명과 일자를 확인해 삭제할 수 있다.
 
 Jenkins 수집 작업은 직접 빌드 원인으로 예약·수동을 구분하고, 결과 JSON을 비공개 파일에 원자적으로 저장할 수 있다.
 
@@ -55,6 +55,11 @@ flowchart LR
     DB --> Gallery[상세 사진 모음과 메모]
     DB --> Recent[대시보드 최근 기록·신청 상태]
     UI[src/race_ui 공통 헤더·제목 자산 슬롯] --> Calendar
+    Detail --> Edit[기존 첨부 선택·수정 미리보기]
+    Edit --> Version[버전 확인 후 원자적 갱신]
+    Detail --> Delete[대회명·대회일 확인 후 삭제]
+    Delete --> Version
+    Version --> DB
     UI --> Detail
 ```
 
@@ -63,16 +68,36 @@ flowchart LR
 ### 격리 확인
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt playwright
+python -c 'import sqlite3; assert sqlite3.sqlite_version == "3.55.0"'
 case_dir=$(mktemp -d)
 TRITRACK_TELEMETRY_DIR="$case_dir/logs" python -m pytest -q
-python -m pip install playwright
+python -m tests.manual_web_smoke
 # PATH에서 chromium을 찾을 수 있는 환경에서 실행
 python -m tests.records_browser_smoke "$case_dir/captures"
 TRITRACK_TELEMETRY_DIR="$case_dir/logs" python -m src.race_web --db "$case_dir/registry" --fixture fixtures/cherry
 ```
 
 로컬 서버의 `/#dashboard`, `/#records`, `/#record-new`에서 확인한다. 브라우저 검증은 임시 DB·합성 대회와 단색 JPEG/PNG용 픽셀 데이터를 사용한다. 브라우저 캡처는 지정한 디렉터리에 남긴다. 브라우저 스모크는 FIX06-PC.png와 FIX06-mobile.png를 생성하고 임시 SQLite에서 등록 건수를 확인한다. 필수값 누락, 저장 거절, 저장 성공 후 응답 유실 및 동일 티켓 재시도를 재현한다.
+
+### 261207TT003U 인계
+
+| 신규 메서드 | 정확한 중계 경로 | 최대 요청 본문 |
+| --- | --- | ---: |
+| POST | `/api/record-update` | 16,842,760바이트 |
+| POST | `/api/record-delete` | 65,536바이트 |
+
+배포 승인 후 기존 Tailscale 소유자 인증, 동일 출처 및 JSON 검사 아래 두 경로만 추가한다. 새 GET 경로는 필요 없다. 목록 응답의 revision과 ID로 수정·삭제 시점을 확인한다. 이전 DB의 revision 기본값은 0이다. 삭제 ID를 보관해 예전 등록 티켓의 재전송으로 기록이 복원되는 것을 차단한다.
+
+배포 전 개인 DB에 SQLite 온라인 백업 API 또는 CLI의 `.backup`을 사용하고 복사본에서 `PRAGMA integrity_check` 결과가 `ok`인지 확인한다. 백업은 원본과 같은 접근권한으로 보관한다. 파일 단순 복사 시에는 쓰기를 먼저 중지하고 WAL의 미반영 변경을 확인한다. 복원 전 서버를 중지하고 현재 DB도 별도 백업한다. 이전 백업을 복원하면 그 뒤의 수정·삭제와 신청 상태 변경까지 되돌아가므로 복원 시점을 확인한다. DB 본체와 다른 시점의 WAL/SHM을 혼용하지 않는다. FIX06 코드만 복원하면 버전 검사와 삭제 티켓 차단이 사라지므로 중계 허용과 열린 탭도 함께 점검한다.
+
+Linux에서 시스템 Python이 다른 SQLite를 사용하면 다음처럼 독립 라이브러리를 준비한다. 동적 링크된 Python 가상환경에서 위 격리 확인 명령을 실행한다.
+
+```bash
+git clone --depth 1 --branch version-3.55.0 https://github.com/sqlite/sqlite.git /tmp/tt003sqlite
+(cd /tmp/tt003sqlite && ./configure --disable-tcl && make -j4 libsqlite3.so)
+export LD_PRELOAD=/tmp/tt003sqlite/libsqlite3.so
+```
 
 ### FIX04 비공개 중계와 롤백
 
