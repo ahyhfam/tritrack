@@ -78,6 +78,8 @@
     const grid=el("div"),form=el("form"),preview=el("div"),status=el("p");
     grid.className="record-grid";form.className="panel";status.setAttribute("role","status");
     const inputs={};
+    // 261207TT002C_FIX06: 필수값 누락도 submit에서 버튼 옆 안내와 첫 오류 포커스로 처리한다.
+    form.noValidate=true;
     function field(key,title,type="text") {
       const label=el("label",title), input=el(type==="textarea"?"textarea":"input");
       if(type!=="textarea") input.type=type;
@@ -92,7 +94,7 @@
     upload.accept="image/jpeg,image/png";
     const remove=button("기록증 제거",()=>{upload.value="";updateCertificate();});
     remove.hidden=true;form.append(remove);
-    let certificateUrl="", loading=false;
+    let certificateUrl="", certificateError="", loading=false;
     function readImage(file){
       return new Promise((resolve,reject)=>{
         const reader=new FileReader();
@@ -103,7 +105,7 @@
     }
     async function updateCertificate(){
       const file=upload.files[0];
-      certificateUrl="";loading=Boolean(file);remove.hidden=!file;
+      certificateUrl="";certificateError="";loading=Boolean(file);remove.hidden=!file;
       invalidate();status.textContent="";
       if(!file)return;
       try{
@@ -114,7 +116,7 @@
         if(upload.files[0]===file)certificateUrl=url;
       }catch(error){
         if(upload.files[0]!==file)return;
-        upload.value="";remove.hidden=true;status.textContent=error.message;
+        certificateError="기록증을 확인하세요. "+error.message;status.textContent=certificateError;upload.focus();
       }finally{
         if(upload.files[0]===file||!upload.files.length){loading=false;invalidate();}
       }
@@ -123,58 +125,73 @@
     const memo=field("memo","레이스 메모","textarea"),counter=el("small","0 / 300바이트");
     memo.rows=4;
     memo.oninput=()=>{counter.textContent=new TextEncoder().encode(memo.value).length+" / 300바이트";};
-    const submit=el("button","미리보기 후 등록");form.append(counter,submit,localLink("취소","#records"),status);
-    let saving=false;
+    const submit=el("button","기록 등록");
+    form.append(counter,submit,localLink("취소","#records"),status);
+    let busy=false, revision=0, submission=null;
     function values(){
       return Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.type!=="file").map(([k,v])=>[k,v.value]));
     }
-    preview.append(certificate(),memoCard(""));
-    let revision=0;
     function invalidate(){
       revision++;
+      submission=null;
       const draft=values();
       const hasFields=["name","edition","date","course","bib","net","gun"].some(k=>draft[k]);
-      const current=certificate(certificateUrl||hasFields ? {...draft,certificate:certificateUrl} : null);
-      preview.replaceChildren(current,memoCard(draft.memo));
-      preview.classList.toggle("editing-certificate",!certificateUrl);
-      grid.classList.remove("previewing");
+      preview.replaceChildren(certificate(certificateUrl||hasFields ? {...draft,certificate:certificateUrl} : null),memoCard(draft.memo));
     }
-    form.addEventListener("input",invalidate);
+    invalidate();
+    form.addEventListener("input",()=>{invalidate();status.textContent=certificateError;});
+
+    function fieldError(field,message){
+      status.textContent=message;
+      field.focus();
+    }
+    // 261207TT002C_FIX06: 변경 전까지 검증된 본문과 티켓을 유지해 응답 유실 후에도 같은 키로 재시도한다.
     form.onsubmit=async e=>{
-      e.preventDefault();if(saving)return;invalidate();const rev=revision;
+      e.preventDefault();
+      if(busy)return;
+      for(const [k,title] of [["name","대회명을"],["date","대회일을"],["course","참가 종목을"],["net","넷타임을"]]){
+        if(!inputs[k].value.trim()||!inputs[k].validity.valid)return fieldError(inputs[k],title+" 입력하세요.");
+      }
+      for(const [k,title] of [["net","넷타임"],["gun","건타임"]]){
+        const time=inputs[k].value.trim();
+        if(time&&(!/^\d{1,3}:[0-5]\d:[0-5]\d$/.test(time)||!/[1-9]/.test(time)))return fieldError(inputs[k],title+"은 시:분:초 형식의 양수여야 합니다.");
+      }
+      if(files.files.length>5)return fieldError(files,"사진은 최대 5장입니다.");
+      if(loading||certificateError)return fieldError(upload,certificateError||"기록증을 읽는 중입니다. 잠시 후 등록하세요.");
+      if(new TextEncoder().encode(memo.value).length>300)return fieldError(memo,"레이스 메모는 UTF-8 300바이트까지 입력할 수 있습니다.");
+      const rev=revision;
+      busy=true;submit.disabled=true;form.inert=true;
+      submit.textContent="등록 중…";status.textContent="입력값과 첨부 파일을 확인하고 있습니다.";
+      let failedField=null;
       try{
-        const photos=Array.from(files.files);
-        if(photos.length>5||photos.some(f=>f.size>2097152)) throw Error("사진은 최대 5장, 한 장당 2MiB까지입니다.");
-        if(loading)throw Error("기록증을 읽는 중입니다.");
-        const selectedCertificate=certificateUrl;
-        const data=values();
-        const urls=await Promise.all(photos.map(readImage));
-        if(selectedCertificate)data.certificate=selectedCertificate.split(",")[1];
-        data.photos=urls.map(u=>u.split(",")[1]);
-        const {result}=await api("/api/record-preview",data);
-        if(rev!==revision||!form.isConnected)return;
-        // 261207TT002C_FIX05: 상단에서 현재 미리보기만 한 번 등록하고 실패는 버튼 옆에 표시한다.
-        const heading=el("h2","저장 전 미리보기"),actions=el("div"),message=el("p");
-        heading.tabIndex=-1;actions.className="record-preview-actions";message.setAttribute("role","alert");
-        const edit=button("수정",()=>{invalidate();inputs.name.focus();});
-        edit.className="secondary";
-        const save=button("기록 등록",async()=>{
-          if(saving||rev!==revision||!save.isConnected)return;
-          saving=true;save.disabled=true;edit.disabled=true;form.inert=true;message.textContent="";
-          try{
-            const {result:id}=await api("/api/record-save",{data,key:result.key,ticket:result.ticket});
-            if(save.isConnected)location.hash="#record/"+id;
-          }catch(err){
-            saving=false;form.inert=false;save.disabled=false;edit.disabled=false;
-            message.textContent=err.message;
+        if(!submission){
+          const data=values();
+          failedField=files;
+          data.photos=[];
+          for(const file of files.files){
+            if(file.size>2097152||!["image/jpeg","image/png"].includes(file.type))throw Error("사진은 2MiB 이하 JPEG/PNG를 선택하세요.");
+            const url=await readImage(file),image=new Image();
+            image.src=url;
+            try{await image.decode();}catch{throw Error("선택한 사진을 읽을 수 없습니다.");}
+            if(image.naturalWidth*image.naturalHeight>12000000)throw Error("사진은 최대 1200만 화소까지 지원합니다.");
+            data.photos.push(url.split(",")[1]);
           }
-        });
-        actions.append(heading,save,edit,message);
-        preview.replaceChildren(actions,certificate({...result.record,certificate:selectedCertificate}),memoCard(result.record.memo));
-        grid.classList.add("previewing");status.textContent="";
-        heading.focus({preventScroll:true});
-        actions.scrollIntoView({block:"start"});
-      }catch(err){status.textContent=err.message;}
+          failedField=null;
+          if(certificateUrl)data.certificate=certificateUrl.split(",")[1];
+          if(rev!==revision||!form.isConnected)return;
+          const {result}=await api("/api/record-preview",data);
+          if(rev!==revision||!form.isConnected)return;
+          submission={data,key:result.key,ticket:result.ticket};
+        }
+        status.textContent="기록을 저장하고 있습니다.";
+        const {result:id}=await api("/api/record-save",submission);
+        if(rev===revision&&form.isConnected)location.hash="#record/"+id;
+      }catch(err){
+        if(rev===revision&&form.isConnected)status.textContent=err.message+" 입력을 확인한 뒤 다시 등록할 수 있습니다.";
+      }finally{
+        busy=false;submit.disabled=false;form.inert=false;submit.textContent="기록 등록";
+        if(failedField&&rev===revision)failedField.focus();
+      }
     };
     grid.append(form,preview);return grid;
   }
