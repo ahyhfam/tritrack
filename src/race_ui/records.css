@@ -3,7 +3,7 @@
 .record-card{display:grid;padding:14px;background:white;border:1px solid #ddd1df;border-radius:8px;text-decoration:none}.record-card img,.record-hero{width:100%;max-height:340px;object-fit:contain}.thumb img{height:44px;width:54px;object-fit:cover}.thumb{padding:3px;margin:4px}
 .race-memo h2{background:#785683;color:white;padding:7px;text-align:center}.race-memo p{white-space:pre-wrap}.month-controls{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center}.month-grid>div{min-height:68px;border:1px solid #eee6ed;text-align:left;padding:3px}.month-grid a,.record-panel div>a{display:block}.month-grid a{font-size:12px;overflow-wrap:anywhere}.window{background:#efe5f1;border-left:2px solid #946b98}.record-panel progress{accent-color:#886799}.record-grid form textarea,.record-grid form select{max-width:100%;width:100%}.record-grid form a{margin-left:15px}
 @media(prefers-reduced-motion:no-preference){.record-panel{animation:appear .2s ease}@keyframes appear{from{opacity:.6}to{opacity:1}}}
-@media(max-width:700px){.record-grid{grid-template-columns:1fr;gap:2px}.previewing>form{display:none}.record-cards{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}.record-card{flex:0 0 78%;scroll-snap-align:start}.month-grid>div{min-height:44px}.month-grid a{font-size:10px}}
+@media(max-width:700px){.record-grid{grid-template-columns:1fr;gap:2px}.record-cards{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}.record-card{flex:0 0 78%;scroll-snap-align:start}.month-grid>div{min-height:44px}.month-grid a{font-size:10px}}
 
 .month-grid .window{display:block;line-height:18px;height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#e6d6ee;border-left:0;padding-inline:2px;text-decoration:none}
 .month-grid .continuation{color:transparent}.month-grid .continuation:focus-visible{color:inherit}
@@ -60,21 +60,16 @@
 /* 261207TT002C_FIX02: PC 빈 기록증은 오른쪽에 두고 모바일은 입력 폼 한 열만 표시한다. */
 .empty-certificate{min-height:24rem}
 .record-grid textarea[name="memo"]{display:block;width:100%;resize:vertical;font:inherit}
-@media(max-width:700px){.record-grid>div:has(>.empty-certificate){display:none}}
+
 
 /* 261207TT002C_FIX03: 빈 사진 틀과 안전핀 메모는 PC 등록 영역에서만 공간을 차지한다. */
 .preview-placeholder.race-memo{min-height:8rem}
 .preview-placeholder.race-memo h2{min-height:2.5rem}
-@media(max-width:700px){.preview-placeholder{display:none}}
+
 
 /* 261207TT002C_FIX04: 업로드 기록증은 목록·대시보드까지 원본 비율로 표시한다. */
 .uploaded-certificate img,.recent-track .uploaded-certificate img{display:block;width:100%;height:auto;max-height:none;object-fit:contain}
 .record-card .record-certificate{font-size:.8rem;pointer-events:none}
 .record-card .record-certificate img{height:auto;object-fit:contain}
-@media(max-width:700px){.record-grid:not(.previewing)>.editing-certificate{display:none}}
-/* 261207TT002C_FIX05: 미리보기 진입 시 등록·수정과 오류를 제목 바로 옆에 모은다. */
-.record-preview-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;scroll-margin-top:1rem}
-.record-preview-actions h2{margin:0 auto 0 0}
-.record-preview-actions [role="alert"]{flex-basis:100%;margin:0;color:#832d39}
-.record-preview-actions [role="alert"]:empty{display:none}
-.previewing .preview-placeholder.race-memo{display:block}
+/* 261207TT002C_FIX06: 단일 등록 버튼 옆에 처리 상태와 오류를 줄바꿈해 표시한다. */
+.record-grid form [role="status"]{overflow-wrap:anywhere;color:#65394f}
