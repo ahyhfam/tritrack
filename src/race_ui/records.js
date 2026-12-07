@@ -12,7 +12,7 @@
     const heading=el("h2",title);if(titleAssets.has(title))heading.dataset.titleAsset=titleAssets.get(title);
     box.append(heading);return box;
   };
-  const localLink = (label,hash) => Object.assign(el("a",label),{href:hash});
+  const localLink = (label,hash,className="") => Object.assign(el("a",label),{href:hash,className});
   const button = (label,action) => {
     const b=el("button",label); b.type="button"; b.onclick=action; return b;
   };
@@ -76,7 +76,7 @@
   }
   function editor(original=null) {
     const grid=el("div"),form=el("form"),preview=el("div"),status=el("p");
-    grid.className="record-grid";form.className="panel";status.setAttribute("role","status");
+    grid.className="record-grid";form.className=original?"panel":"panel record-registration";status.setAttribute("role","status");
     const inputs={};
     // 261207TT002C_FIX06: 필수값 누락도 submit에서 버튼 옆 안내와 첫 오류 포커스로 처리한다.
     form.noValidate=true;
@@ -104,7 +104,9 @@
         if(chosen.length>5)throw Error("사진은 최대 5장입니다.");
         const urls=[];
         for(const file of chosen){
-          const url=await readImage(file);
+          let url;
+          try{url=await readImage(file);}
+          catch(error){throw Error("사진 "+(urls.length+1)+" ("+file.name+"): "+error.message);}
           if(selection!==photoSelection)return [];
           urls.push(url);
           selected.append(Object.assign(el("img"),{src:url,width:72,alt:"선택한 사진 "+urls.length}));
@@ -129,34 +131,66 @@
       certificateChanged=true;remove.hidden=true;status.textContent="";invalidate();
     });
     remove.hidden=!certificateUrl;form.append(remove);
+    // 261207TT003U_FIX01: iOS 디코더의 표시 치수와 별개로 실제 JPEG/PNG 헤더 및 전송 바이트를 검사한다.
+    function imageHeader(url){
+      const raw=atob(url.slice(url.indexOf(",")+1));
+      const byte=i=>raw.charCodeAt(i);
+      const word=i=>byte(i)*256+byte(i+1);
+      const uint32=i=>word(i)*65536+word(i+2);
+      let width=0,height=0;
+      if(raw.startsWith("\x89PNG\r\n\x1a\n") && raw.length>=33 &&
+         uint32(8)===13 && raw.slice(12,16)==="IHDR"){
+        width=uint32(16);height=uint32(20);
+      }else if(word(0)===0xffd8){
+        let i=2;
+        while(i<raw.length && byte(i)===255){
+          while(byte(i)===255)i++;
+          const marker=byte(i++);
+          if(marker===0xda || marker===0xd9)break;
+          const length=word(i);
+          if(!(length>=2 && i+length<=raw.length))break;
+          if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker)){
+            if(length>=8){height=word(i+3);width=word(i+5);}
+            break;
+          }
+          i+=length;
+        }
+      }
+      if(!width || !height)throw Error("이미지 파일의 크기를 확인할 수 없습니다.");
+      return {width,height,bytes:raw.length};
+    }
     async function readImage(file){
       if(!["image/jpeg","image/png"].includes(file.type))throw Error("JPEG 또는 PNG 이미지를 선택하세요.");
-      const signature=new Uint8Array(await file.slice(0,8).arrayBuffer());
-      if(!(signature[0]===255 && signature[1]===216) &&
-         ![137,80,78,71,13,10,26,10].every((byte,i)=>signature[i]===byte))
-        throw Error("선택한 사진을 읽을 수 없습니다.");
       const url=await new Promise((resolve,reject)=>{
         const reader=new FileReader();
         reader.onload=()=>resolve(reader.result);
         reader.onerror=()=>reject(Error("이미지를 읽을 수 없습니다."));
         reader.readAsDataURL(file);
       });
+      const source=imageHeader(url);
+      if(source.bytes!==file.size)throw Error("이미지 파일을 다시 선택하세요.");
       const img=new Image();img.src=url;
       try{await img.decode();}catch{throw Error("선택한 사진을 읽을 수 없습니다.");}
-      const pixels=img.naturalWidth*img.naturalHeight;
+      let {width,height}=source;
+      // The decoded image already includes EXIF rotation, including on canvas.
+      if((width>height)!==(img.naturalWidth>img.naturalHeight))[width,height]=[height,width];
+      const pixels=width*height;
       if(pixels<=12000000 && file.size<=2097152)return url;
       const canvas=document.createElement("canvas");
       let scale=Math.min(1,Math.sqrt(12000000/pixels));
-      while(scale*Math.max(img.naturalWidth,img.naturalHeight)>=1){
-        canvas.width=Math.max(1,Math.floor(img.naturalWidth*scale));
-        canvas.height=Math.max(1,Math.floor(img.naturalHeight*scale));
+      while(scale*Math.max(width,height)>=1){
+        canvas.width=Math.max(1,Math.floor(width*scale));
+        canvas.height=Math.max(1,Math.floor(height*scale));
         const ctx=canvas.getContext("2d");
         ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);
         ctx.drawImage(img,0,0,canvas.width,canvas.height);
         for(const quality of [0.94,0.85,0.75]){
           const output=canvas.toDataURL("image/jpeg",quality);
           if(!output.startsWith("data:image/jpeg;base64,"))throw Error("이미지를 변환할 수 없습니다.");
-          if(output.length-23<=2796200)return output;
+          const encoded=imageHeader(output);
+          if(encoded.width!==canvas.width || encoded.height!==canvas.height ||
+             encoded.width*encoded.height>12000000)throw Error("변환된 이미지 크기를 확인하세요.");
+          if(encoded.bytes<=2097152)return output;
         }
         scale*=0.8;
       }
@@ -186,7 +220,8 @@
       memo.oninput();
     }
     const submit=el("button",original?"미리보기":"기록 등록");
-    form.append(counter,submit,localLink("취소",original?"#record/"+original.id:"#records"),status);
+    // 261207TT003U_FIX01: 취소 링크에 기존 보조 버튼 스타일을 사용하고 폼 제출은 등록 버튼만 처리한다.
+    form.append(counter,submit,localLink("취소",original?"#record/"+original.id:"#records",original?"":"record-action outline"),status);
     let busy=false, revision=0, submission=null;
     function values(){
       return Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.type!=="file").map(([k,v])=>[k,v.value]));
@@ -338,7 +373,8 @@
       if(route.startsWith("#record/")||route.startsWith("#record-edit/")){
         const r=records.find(x=>x.id===route.split("/")[1]);
         if(!r){root.append(el("p","기록을 찾을 수 없습니다."));return;}
-        root.append(localLink("목록","#records"));
+        // 261207TT003U_FIX01: 상세 이동 링크에 목록의 보조·기본 버튼 스타일을 재사용한다.
+        root.append(localLink("목록","#records",route.startsWith("#record/")?"record-action outline":""));
         if(route.startsWith("#record-edit/")){heading.textContent="기록 수정";root.append(editor(r));return;}
         const status=el("p"),remove=button("기록 삭제",async()=>{
           if(!confirm(r.name+" ("+r.date+") 기록을 삭제할까요?"))return;
@@ -347,7 +383,7 @@
           catch(err){status.textContent=err.message;remove.disabled=false;}
         });
         status.setAttribute("role","status");
-        root.append(detail(r),localLink("기록 수정","#record-edit/"+r.id),remove,status);return;
+        root.append(detail(r),localLink("기록 수정","#record-edit/"+r.id,"record-action"),remove,status);return;
       }
       const bar=el("div"),actions=el("nav");
       bar.className="record-list-heading";heading.replaceWith(bar);bar.append(heading,actions);
