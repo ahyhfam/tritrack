@@ -13,8 +13,8 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest.mock import patch
 
-from PIL import Image
-from playwright.sync_api import sync_playwright
+from PIL import Image, ImageDraw
+from playwright.sync_api import expect, sync_playwright
 
 from src.cherry_source import KST
 from src.race_manager import Manager
@@ -75,7 +75,30 @@ def run(directory, output):
         page.screenshot(path=str(output/"registration-empty-1280.png"),full_page=True)
         for key,value in dict(name=name,date=month+"-21",course="5K",net="00:29:18",bib="TEST-01",memo="합성 메모입니다.\n두 번째 줄입니다.").items():
             page.locator(f'#personal [name="{key}"]').fill(value)
-        assert empty.inner_text()==""
+        # 261207TT002C_FIX04: 동일한 영역에서 업로드·교체·제거와 기본 기록 복귀를 확인한다.
+        cert_input=page.locator("input[name=certificate]")
+        cert_img=page.locator(".uploaded-certificate img")
+        assert page.get_by_label("대표 사진",exact=True).count()==0
+        def sample(width,height):
+            canvas=Image.new("RGB",(width,height),"#f4f0e8")
+            draw=ImageDraw.Draw(canvas)
+            draw.rectangle((10,10,width-11,height-11),outline="#74658a",width=3)
+            draw.text((35,32),"TRITRACK  /  FIXTURE",fill="#564565",font_size=18)
+            draw.text((35,83),"FINISH CERTIFICATE",fill="#352944",font_size=32)
+            draw.text((35,150),"TEST RUN    |    5K    |    00:25:01",fill="#584865",font_size=18)
+            out=BytesIO();canvas.save(out,"PNG")
+            return dict(name="sample.png",mimeType="image/png",buffer=out.getvalue())
+        page.locator(".record-certificate .net-time strong").get_by_text("00:29:18").wait_for()
+        page.screenshot(path=str(output/"FIX04-before-1280.png"),full_page=True)
+        for width,height in [(540,220),(600,260)]:
+            cert_input.set_input_files(sample(width,height))
+            expect(cert_img).to_have_js_property("naturalWidth",width)
+            bounds=cert_img.bounding_box()
+            assert abs(bounds["width"]/bounds["height"]-width/height)<.02
+        page.screenshot(path=str(output/"FIX04-upload-1280.png"),full_page=True)
+        page.get_by_role("button",name="기록증 제거").click()
+        assert not cert_img.count()
+        assert page.locator(".record-certificate .net-time strong").inner_text()=="00:29:18"
         memo_input=page.get_by_label("레이스 메모")
         memo_value=memo_input.input_value()
         memo_input.fill("")
@@ -85,7 +108,7 @@ def run(directory, output):
         memo_input.fill(memo_value)
         photo=BytesIO()
         Image.new("RGB",(480,240),"#a9c5d2").save(photo,"PNG")
-        page.locator('[type=file]').set_input_files(dict(name="fixture.png",mimeType="image/png",buffer=photo.getvalue()))
+        page.locator('input[name=upload]').set_input_files(dict(name="fixture.png",mimeType="image/png",buffer=photo.getvalue()))
         page.get_by_role("button",name="미리보기",exact=True).click()
         page.get_by_role("button",name="확인 후 저장").wait_for()
         assert not page.locator(".preview-placeholder").count()
@@ -139,12 +162,14 @@ def run(directory, output):
         for key,value in dict(name="합성 기록표",date=month+"-21",course="5K",net="00:25:01",bib="T001").items():
             page.locator(f'#personal [name="{key}"]').fill(value)
         memo300="가"*99+"\n"+"ab"
-        upload=page.locator("#personal [type=file]")
+        upload=page.locator("#personal input[name=upload]")
         files=[dict(name=f"shape-{i}.png",mimeType="image/png",buffer=photo.getvalue()) for i in range(6)]
         upload.set_input_files(files)
         preview_button=page.get_by_role("button",name="미리보기",exact=True)
         preview_button.click();page.get_by_role("status").filter(has_text="최대 5장").wait_for()
-        upload.set_input_files(files[:5]);page.get_by_label("대표 사진",exact=True).select_option("4")
+        upload.set_input_files(files[:5])
+        cert_input.set_input_files(sample(600,260))
+        cert_img.wait_for()
         page.get_by_label("레이스 메모").fill(memo300+"a")
         preview_button.click();page.get_by_role("status").filter(has_text="300바이트").wait_for()
         page.get_by_label("레이스 메모").fill(memo300)
@@ -152,9 +177,20 @@ def run(directory, output):
         assert not page.locator("#personal form").is_visible()
         page.screenshot(path=str(output/"registration-preview-375.png"),full_page=True)
         page.get_by_role("button",name="확인 후 저장").click();page.wait_for_url("**/#record/*")
-        page.reload();page.get_by_role("heading",name="합성 기록표").wait_for()
+        page.reload();cert_img.wait_for()
+        private_path=cert_img.get_attribute("src")
+        assert private_path.startswith("/record-certificate/")
+        assert page.request.get(base.rstrip("/")+private_path,headers={"Host":"untrusted.invalid"}).status==403
+        assert cert_img.evaluate("e=>e.decode().then(()=>e.naturalWidth)")==600
         assert page.locator(".race-memo p").inner_text()==memo300
         assert page.locator(".thumb").count()==5
+        for route in ("#records","#dashboard"):
+            page.goto(base+route)
+            page.locator(".record-card .uploaded-certificate img").wait_for()
+            assert page.locator(".record-card .uploaded-certificate img").get_attribute("src")==private_path
+            assert page.locator(".record-card .record-certificate").count()==1
+            assert not page.locator('.record-card img[src^="/record-photo/"]').count()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         # 261207TT002C_FIX02: 이전 가져오기 API와 연결된 기록의 원본 링크도 계속 조회할 수 있다.
         result_table="<table><tr><th>배번호</th><th>넷타임</th></tr><tr><td>T001</td><td>00:25:01</td></tr></table>"
         with patch("src.race_certificate.PublicReader",return_value=lambda url:result_table):

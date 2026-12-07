@@ -18,11 +18,18 @@
   };
   function card(r) {
     const a=localLink("", "#record/"+r.id); a.className="record-card";
-    if(r.photos.length) a.append(Object.assign(el("img"),{src:r.photos[0],alt:"대표 사진"}));
+    a.append(certificate({...r,url:""}));
     a.append(el("strong",r.name),el("span",r.course+" · "+r.net)); return a;
   }
   // 261207TT002C_FIX01: 상세·저장 전 미리보기에서 원본 장식과 실제 기록을 분리해 같은 템플릿을 쓴다.
   function certificate(r) {
+    // 261207TT002C_FIX04: 모든 화면에서 업로드한 기록증을 우선하고 없으면 직접 입력 템플릿을 쓴다.
+    if(r?.certificate){
+      const box=el("div");box.className="uploaded-certificate";
+      box.append(Object.assign(el("img"),{src:r.certificate,alt:"업로드한 대회 기록증"}));
+      if(r.url)box.append(link("원본 보기",r.url));
+      return box;
+    }
     const box=section("대회 기록증"),heading=box.querySelector("h2");
     box.classList.add("record-certificate");
     const decoration=(asset,kind)=>Object.assign(el("img"),{
@@ -57,7 +64,7 @@
     const grid=el("div"), side=el("div"); grid.className="record-grid";
     grid.append(certificate(r),side);
     if(r.photos.length) {
-      const box=section("대회 사진"), hero=el("img"); hero.src=r.photos[0];hero.alt="대표 사진";hero.className="record-hero";box.append(hero);
+      const box=section("대회 사진"), hero=el("img"); hero.src=r.photos[0];hero.alt="대회 사진 1";hero.className="record-hero";box.append(hero);
       if(r.photos.length>1)r.photos.forEach((src,i)=>{const b=button("사진 "+(i+1),()=>{hero.src=src;hero.alt=b.ariaLabel;});b.ariaLabel="사진 "+(i+1);const img=el("img");img.src=src;img.alt="";b.replaceChildren(img);b.className="thumb";box.append(b);});
       side.append(box);
     } else if(keepEmpty)side.append(emptyPanel("empty-photo"));
@@ -78,18 +85,56 @@
     for(const [key,title,type] of [["name","대회명"],["edition","회차"],["date","대회일","date"],["course","참가 종목"],["bib","배번호"],["net","넷타임 (시:분:초)"],["gun","건타임 (선택)"]]) field(key,title,type);
     for(const k of ["name","date","course","net"]) inputs[k].required=true;
     const files=field("upload","사진 선택 (최대 5장)","file");files.accept="image/jpeg,image/png";files.multiple=true;
-    const cover=el("select"),coverLabel=el("label","대표 사진");cover.setAttribute("aria-label","대표 사진");coverLabel.append(cover);form.append(coverLabel);coverLabel.hidden=true;
-    files.onchange=()=>{cover.replaceChildren(); Array.from(files.files).forEach((f,i)=>cover.add(new Option(f.name,String(i))));coverLabel.hidden=!files.files.length;};
+    // 261207TT002C_FIX04: 기록증 한 장은 사진 모음과 별도로 선택·교체·제거한다.
+    const upload=field("certificate","기록증 업로드 (선택)","file");
+    upload.accept="image/jpeg,image/png";
+    const remove=button("기록증 제거",()=>{upload.value="";updateCertificate();});
+    remove.hidden=true;form.append(remove);
+    let certificateUrl="", loading=false;
+    function readImage(file){
+      return new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result);
+        reader.onerror=()=>reject(Error("이미지를 읽을 수 없습니다."));
+        reader.readAsDataURL(file);
+      });
+    }
+    async function updateCertificate(){
+      const file=upload.files[0];
+      certificateUrl="";loading=Boolean(file);remove.hidden=!file;
+      invalidate();status.textContent="";
+      if(!file)return;
+      try{
+        if(!["image/jpeg","image/png"].includes(file.type)||file.size>2097152)throw Error("기록증은 2MiB 이하 JPEG/PNG 한 장을 선택하세요.");
+        const url=await readImage(file),img=new Image();
+        img.src=url;await img.decode();
+        if(img.naturalWidth*img.naturalHeight>12000000)throw Error("기록증은 최대 1200만 화소까지 지원합니다.");
+        if(upload.files[0]===file)certificateUrl=url;
+      }catch(error){
+        if(upload.files[0]!==file)return;
+        upload.value="";remove.hidden=true;status.textContent=error.message;
+      }finally{
+        if(upload.files[0]===file||!upload.files.length){loading=false;invalidate();}
+      }
+    }
+    upload.onchange=updateCertificate;
     const memo=field("memo","레이스 메모","textarea"),counter=el("small","0 / 300바이트");
     memo.rows=4;
     memo.oninput=()=>{counter.textContent=new TextEncoder().encode(memo.value).length+" / 300바이트";};
     const submit=el("button","미리보기");form.append(counter,submit,localLink("취소","#records"),status);
-    const blankPanels=[certificate(),emptyPanel("empty-photo"),emptyPanel("race-memo")];
-    preview.append(...blankPanels);
+    const blankPanels=[emptyPanel("empty-photo"),emptyPanel("race-memo")];
+    function values(){
+      return Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.type!=="file").map(([k,v])=>[k,v.value]));
+    }
+    preview.append(certificate(),...blankPanels);
     let revision=0;
     function invalidate(){
       revision++;
-      if(grid.classList.contains("previewing"))preview.replaceChildren(...blankPanels);
+      const draft=values();
+      const hasFields=["name","edition","date","course","bib","net","gun"].some(k=>draft[k]);
+      const current=certificate(certificateUrl||hasFields ? {...draft,certificate:certificateUrl} : null);
+      preview.replaceChildren(current,...blankPanels);
+      preview.classList.toggle("editing-certificate",!certificateUrl);
       grid.classList.remove("previewing");
     }
     form.addEventListener("input",invalidate);
@@ -98,15 +143,17 @@
       try{
         const photos=Array.from(files.files);
         if(photos.length>5||photos.some(f=>f.size>2097152)) throw Error("사진은 최대 5장, 한 장당 2MiB까지입니다.");
-        if(photos.length) photos.unshift(...photos.splice(Number(cover.value),1));
-        const urls=await Promise.all(photos.map(f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error("사진 읽기 실패"));reader.readAsDataURL(f);})));
-        const data=Object.fromEntries(Object.entries(inputs).filter(([k])=>k!=="upload").map(([k,v])=>[k,v.value]));
+        if(loading)throw Error("기록증을 읽는 중입니다.");
+        const selectedCertificate=certificateUrl;
+        const data=values();
+        const urls=await Promise.all(photos.map(readImage));
+        if(selectedCertificate)data.certificate=selectedCertificate.split(",")[1];
         data.photos=urls.map(u=>u.split(",")[1]);
         const {result}=await api("/api/record-preview",data);
         if(rev!==revision||!form.isConnected)return;
         const save=button("확인 후 저장",async()=>{save.disabled=true;try{const {result:id}=await api("/api/record-save",{data,key:result.key,ticket:result.ticket});location.hash="#record/"+id;}catch(err){save.disabled=false;message.textContent=err.message;}});
         const message=el("p");message.setAttribute("role","status");
-        preview.replaceChildren(el("h2","저장 전 미리보기"),detail({...result.record,photos:urls},true),button("수정",invalidate),save,message);
+        preview.replaceChildren(el("h2","저장 전 미리보기"),detail({...result.record,photos:urls,certificate:selectedCertificate},true),button("수정",invalidate),save,message);
         grid.classList.add("previewing");status.textContent="";
       }catch(err){status.textContent=err.message;}
     };
