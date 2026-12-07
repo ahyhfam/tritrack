@@ -1,4 +1,5 @@
 """Run the private race manager on loopback."""
+import re
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -79,6 +80,11 @@ def handler(manager, batch_db=None, collector=public_snapshot, certificate_urls=
                 return self.send(403, {})
             if self.path == "/api/records":
                 return self.send(200, records.list())
+            # 261207TT002C_FIX04: 기록증은 기존 비공개 검사 뒤 정확한 단일 이미지 경로에서만 제공한다.
+            match = re.fullmatch(r"/record-certificate/([0-9a-f]{32})", self.path)
+            if match:
+                row = records.certificate(match[1])
+                return self.send(200, row[0], "image/jpeg") if row else self.send(404, {})
             if self.path.startswith("/record-photo/"):
                 parts = self.path.split("/")
                 row = records.photo(*parts[2:]) if len(parts) == 4 else None
@@ -121,7 +127,8 @@ def handler(manager, batch_db=None, collector=public_snapshot, certificate_urls=
                 return self.send(403, {})
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                limit = 15 * 1024 * 1024 if self.path in ('/api/record-preview','/api/record-save') else 65536
+                # 261207TT002C_FIX04: 2MiB 여섯 장의 base64와 기존 JSON 여유 64KiB.
+                limit = 6 * 2796204 + 65536 if self.path in ('/api/record-preview','/api/record-save') else 65536
                 if not 0 < size <= limit:
                     raise ValueError("요청 크기를 확인하세요.")
                 data = json.loads(self.rfile.read(size))

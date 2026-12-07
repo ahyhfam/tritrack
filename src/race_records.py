@@ -12,7 +12,7 @@ import hmac
 import hashlib
 from urllib.parse import urlsplit
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 
 def validate_record(data):
@@ -43,23 +43,28 @@ def validate_record(data):
     photos = data.get("photos", [])
     if not isinstance(photos, list) or len(photos) > 5:
         raise ValueError("사진은 최대 5장입니다.")
-    checked = []
-    for photo in photos:
-        raw = base64.b64decode(photo, validate=True)
-        if len(raw) > 2 * 1024 * 1024:
-            raise ValueError("사진 한 장은 최대 2MiB입니다.")
-        try:
-            with Image.open(BytesIO(raw)) as image:
-                if image.format not in ("PNG", "JPEG") or image.width * image.height > 12000000:
-                    raise ValueError("JPEG/PNG, 최대 1200만 화소까지 지원합니다.")
-                image.load()
-                # Re-encode pixel data only, dropping uploaded location/EXIF metadata.
-                output = BytesIO()
-                image.convert("RGB").save(output, "JPEG", quality=85)
-                checked.append(output.getvalue())
-        except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
-            raise ValueError("이미지를 확인하세요.") from exc
-    return record, checked
+    certificate = data.get("certificate")
+    return record, [clean_image(photo) for photo in photos], clean_image(certificate) if certificate is not None else None
+
+
+# 261207TT002C_FIX04: 기록증과 일반 사진에 동일한 한도와 메타데이터 제거를 적용한다.
+def clean_image(photo):
+    if not isinstance(photo, str):
+        raise ValueError("이미지 파일을 확인하세요.")
+    raw = base64.b64decode(photo, validate=True)
+    if len(raw) > 2 * 1024 * 1024:
+        raise ValueError("사진 한 장은 최대 2MiB입니다.")
+    try:
+        with Image.open(BytesIO(raw)) as image:
+            if image.format not in ("PNG", "JPEG") or image.width * image.height > 12000000:
+                raise ValueError("JPEG/PNG, 최대 1200만 화소까지 지원합니다.")
+            image.load()
+            # Re-encode pixel data only, dropping uploaded location/EXIF metadata.
+            output = BytesIO()
+            ImageOps.exif_transpose(image).convert("RGB").save(output, "JPEG", quality=85)
+            return output.getvalue()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise ValueError("이미지를 확인하세요.") from exc
 
 
 class Records:
@@ -74,6 +79,8 @@ class Records:
         # A personal database must never initialize tables in an unrelated existing store.
         identity = 0x54545243
         if db.execute("PRAGMA application_id").fetchone()[0] == identity:
+            # 261207TT002C_FIX04: 기존 개인 DB에는 기록증 테이블만 추가한다.
+            db.execute("CREATE TABLE IF NOT EXISTS personal_certificate(record TEXT PRIMARY KEY, data BLOB NOT NULL)")
             return db
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -85,6 +92,7 @@ class Records:
                 db.execute(f"PRAGMA application_id={identity}")
             db.execute("CREATE TABLE IF NOT EXISTS personal_application(target INTEGER, edition INTEGER, guide TEXT, notice TEXT, PRIMARY KEY(target,edition,guide,notice))")
             db.execute("CREATE TABLE IF NOT EXISTS personal_record(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS personal_certificate(record TEXT PRIMARY KEY, data BLOB NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS personal_photo(record TEXT, position INTEGER, data BLOB, PRIMARY KEY(record,position))")
 
         return db
@@ -94,7 +102,7 @@ class Records:
         return hmac.new(self.secret, key.encode() + raw, hashlib.sha256).hexdigest()
 
     def preview(self, data):
-        record, _ = validate_record(data)
+        record, _, _ = validate_record(data)
         key = secrets.token_hex(16)
         return dict(record=record, key=key, ticket=self.ticket(data, key))
 
@@ -117,18 +125,25 @@ class Records:
         data, key, ticket = submission["data"], submission["key"], submission["ticket"]
         if not re.fullmatch("[0-9a-f]{32}", key) or not hmac.compare_digest(self.ticket(data,key), ticket):
             raise ValueError("입력값을 다시 미리보기 하세요.")
-        record, photos = validate_record(data)
+        record, photos, certificate = validate_record(data)
         with closing(self.connect()) as db, db:
             if not db.execute("INSERT OR IGNORE INTO personal_record VALUES(?,?)", (key, json.dumps(record))).rowcount:
                 return key
+            if certificate is not None:
+                db.execute("INSERT INTO personal_certificate VALUES(?,?)", (key,certificate))
             db.executemany("INSERT INTO personal_photo VALUES(?,?,?)", ((key,i,p) for i,p in enumerate(photos)))
         return key
 
     def list(self):
         with closing(self.connect()) as db:
-            rows = db.execute("""SELECT r.id,r.payload,count(p.position) FROM personal_record r
+            rows = db.execute("""SELECT r.id,r.payload,count(p.position), c.record FROM personal_record r
+                LEFT JOIN personal_certificate c ON c.record=r.id
                 LEFT JOIN personal_photo p ON p.record=r.id GROUP BY r.id ORDER BY json_extract(r.payload,'$.date') DESC,r.rowid DESC""")
-            return [dict(json.loads(payload), id=key, photos=[f"/record-photo/{key}/{i}" for i in range(count)]) for key,payload,count in rows]
+            return [dict(json.loads(payload), id=key, certificate=f"/record-certificate/{key}" if cert else None, photos=[f"/record-photo/{key}/{i}" for i in range(count)]) for key,payload,count,cert in rows]
+
+    def certificate(self, key):
+        with closing(self.connect()) as db:
+            return db.execute("SELECT data FROM personal_certificate WHERE record=?", (key,)).fetchone()
 
     def photo(self, key, position):
         with closing(self.connect()) as db:

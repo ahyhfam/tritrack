@@ -51,3 +51,89 @@ def test_import_one_public_result():
         import_result(url,"001",[],lambda _:pytest.fail())
     with pytest.raises(ValueError):
         import_result(url,"001",[url],lambda _:table+table)
+
+
+# 261207TT002C_FIX04: 과거 DB 원문 보존, 별도 BLOB, 실제 이미지 검증과 익명화 경계를 확인한다.
+def test_certificate_migration_and_metadata(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    manager = SimpleNamespace(path=tmp_path/"registry")
+    records = Records(manager)
+    legacy = dict(draft(), photos=[pixel()])
+    old = records.preview(legacy)
+    old_id = records.save(dict(old,data=legacy))
+    db_path = tmp_path/"registry.records.sqlite"
+    with closing(sqlite3.connect(db_path)) as db, db:
+        db.execute("DROP TABLE personal_certificate")
+        payload = db.execute("SELECT payload FROM personal_record").fetchone()
+        photo = db.execute("SELECT data FROM personal_photo").fetchone()
+    assert Records(manager).list()[0]["certificate"] is None
+
+    source = BytesIO()
+    metadata = Image.Exif()
+    metadata[315] = "SYNTHETIC"
+    metadata[274] = 6
+    Image.new("RGB",(14,9)).save(source,"JPEG",exif=metadata)
+    data = dict(draft(),certificate=base64.b64encode(source.getvalue()).decode(),photos=[pixel()]*5)
+    ticket = records.preview(data)
+    key = records.save(dict(ticket,data=data))
+    assert records.save(dict(ticket,data=data)) == key
+    with Image.open(BytesIO(records.certificate(key)[0])) as stored:
+        assert stored.size==(9,14) and not stored.getexif()
+    with closing(sqlite3.connect(db_path)) as db:
+        assert db.execute("SELECT payload FROM personal_record WHERE id=?",(old_id,)).fetchone()==payload
+        assert db.execute("SELECT data FROM personal_photo WHERE record=?",(old_id,)).fetchone()==photo
+    assert len(next(r for r in records.list() if r["id"]==key)["photos"])==5
+
+
+def test_certificate_image_limits():
+    for content in (b"%PDF-1.4", b"x"*(2097152+1)):
+        with pytest.raises(ValueError):
+            validate_record(dict(draft(),certificate=base64.b64encode(content).decode()))
+    image = BytesIO()
+    Image.new("1",(4001,3000)).save(image,"PNG")
+    with pytest.raises(ValueError,match="1200만"):
+        validate_record(dict(draft(),certificate=base64.b64encode(image.getvalue()).decode()))
+
+
+def test_max_images_via_private_http(tmp_path,monkeypatch):
+    import json
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+    from PIL.PngImagePlugin import PngInfo
+    from src.race_manager import Manager
+    from src.race_web import handler
+
+    monkeypatch.setenv("TRITRACK_TELEMETRY_DIR",str(tmp_path/"logs"))
+    def png(padding):
+        info=PngInfo()
+        info.add(b"tEXt",b"fixture\0"+b"x"*padding)
+        stream=BytesIO()
+        Image.new("RGB",(8,4)).save(stream,"PNG",pnginfo=info)
+        return stream.getvalue()
+    image=png(2097152-len(png(0)))
+    assert len(image)==2097152
+    encoded=base64.b64encode(image).decode()
+    data=dict(draft(),photos=[encoded]*5,certificate=encoded)
+    with ThreadingHTTPServer(("127.0.0.1",0),handler(Manager(tmp_path/"registry"))) as server:
+        thread=Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        def post(route,payload):
+            conn=HTTPConnection("127.0.0.1",server.server_port)
+            try:
+                conn.request("POST",route,json.dumps(payload),{"Content-Type":"application/json"})
+                res=conn.getresponse()
+                return res.status,json.loads(res.read())
+            finally:
+                conn.close()
+        try:
+            status,preview=post("/api/record-preview",data)
+            assert status==200
+            ticket=preview["result"]
+            status,_=post("/api/record-save",dict(data=data,key=ticket["key"],ticket=ticket["ticket"]))
+            assert status==200
+            assert post("/api/application",{"padding":"x"*65536})[0]==400
+        finally:
+            server.shutdown()
