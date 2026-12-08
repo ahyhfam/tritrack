@@ -96,3 +96,11 @@
   .record-editor input[type="date"]::-webkit-date-and-time-value{margin:0;text-align:start}
   .record-editor{min-width:0}
 }
+
+/* 261207TT003U_FIX03: 네이티브 날짜의 고유 최소 크기 대신 회차와 같은 외곽에 달력 컨트롤을 배치한다. */
+.record-date-box{position:relative;display:block;width:100%;height:calc(1lh + 20px);min-width:0}
+#personal .record-editor .record-date-box input[type="date"]{
+  position:absolute;inset:0;box-sizing:border-box;
+  width:100%;height:100%;min-width:0;min-height:0;max-width:100%;max-height:100%;
+  margin:0;appearance:none;-webkit-appearance:none;background-color:#f1f1f1;
+}

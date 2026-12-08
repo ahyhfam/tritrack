@@ -44,7 +44,14 @@ def validate_record(data):
     if not isinstance(photos, list) or len(photos) > 5:
         raise ValueError("사진은 최대 5장입니다.")
     certificate = data.get("certificate")
-    return record, [clean_image(photo) for photo in photos], clean_image(certificate) if certificate is not None else None
+    # 261207TT003U_FIX03: 서버 검증 실패도 원본 선택 순서의 일반 사진 번호로 표시한다.
+    cleaned = []
+    for position, photo in enumerate(photos, 1):
+        try:
+            cleaned.append(clean_image(photo))
+        except ValueError as exc:
+            raise ValueError(f"사진 {position}: {exc}") from exc
+    return record, cleaned, clean_image(certificate) if certificate is not None else None
 
 
 # 261207TT002C_FIX04: 기록증과 일반 사진에 동일한 한도와 메타데이터 제거를 적용한다.
@@ -56,7 +63,10 @@ def clean_image(photo):
         raise ValueError("사진 한 장은 최대 2MiB입니다.")
     try:
         with Image.open(BytesIO(raw)) as image:
-            if image.format not in ("PNG", "JPEG") or image.width * image.height > 12000000:
+            # 261207TT003U_FIX03: 전송 형식 오류와 실제 화소 초과를 구분하고 기존 한도를 적용한다.
+            if image.format not in ("PNG", "JPEG"):
+                raise ValueError("미지원 이미지 형식입니다. 표준 JPEG 또는 PNG를 선택하세요.")
+            if image.width * image.height > 12000000:
                 raise ValueError("JPEG/PNG, 최대 1200만 화소까지 지원합니다.")
             image.load()
             # Re-encode pixel data only, dropping uploaded location/EXIF metadata.

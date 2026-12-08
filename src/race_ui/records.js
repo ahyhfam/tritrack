@@ -88,6 +88,25 @@
     }
     // 261207TT002C_FIX02: 등록은 직접 입력으로 시작하며 배번호와 회차도 직접 작성한다.
     for(const [key,title,type] of [["name","대회명"],["edition","회차"],["date","대회일","date"],["course","참가 종목"],["bib","배번호"],["net","넷타임 (시:분:초)"],["gun","건타임 (선택)"]]) field(key,title,type);
+    // 261207TT003U_FIX03: 날짜 외곽은 폼이 정하고 네이티브 달력에서만 값을 선택한다.
+    const dateInput=inputs.date, dateBox=el("span");
+    dateBox.className="record-date-box";
+    dateInput.replaceWith(dateBox);dateBox.append(dateInput);
+    dateInput.addEventListener("click",()=>{
+      try{dateInput.showPicker?.();}catch{/* Native click remains available. */}
+    });
+    dateInput.addEventListener("keydown",event=>{
+      if(event.ctrlKey || event.metaKey)return;
+      if(event.key==="Enter" || event.key===" "){
+        if(dateInput.showPicker){
+          try{dateInput.showPicker();event.preventDefault();}catch{/* Use native activation. */}
+        }
+      }else if(!event.altKey && (/^[0-9a-z]$/i.test(event.key) ||
+          ["ArrowUp","ArrowDown","Backspace","Delete"].includes(event.key))){
+        event.preventDefault();
+      }
+    });
+    for(const event of ["paste","drop"])dateInput.addEventListener(event,e=>e.preventDefault());
     for(const k of ["name","date","course","net"]) inputs[k].required=true;
     const files=field("upload","사진 선택 (최대 5장)","file");files.accept="image/jpeg,image/png";files.multiple=true;
     // 261207TT002C_FIX04: 기록증 한 장은 사진 모음과 별도로 선택·교체·제거한다.
@@ -106,7 +125,7 @@
         const urls=[];
         for(const file of chosen){
           let url;
-          try{url=await readImage(file);}
+          try{url=await readPhoto(file);}
           catch(error){throw Error("사진 "+(urls.length+1)+" ("+file.name+"): "+error.message);}
           if(selection!==photoSelection)return [];
           urls.push(url);
@@ -138,7 +157,7 @@
       const byte=i=>raw.charCodeAt(i);
       const word=i=>byte(i)*256+byte(i+1);
       const uint32=i=>word(i)*65536+word(i+2);
-      let width=0,height=0;
+      let width=0,height=0,multiPicture=false;
       if(raw.startsWith("\x89PNG\r\n\x1a\n") && raw.length>=33 &&
          uint32(8)===13 && raw.slice(12,16)==="IHDR"){
         width=uint32(16);height=uint32(20);
@@ -150,17 +169,30 @@
           if(marker===0xda || marker===0xd9)break;
           const length=word(i);
           if(!(length>=2 && i+length<=raw.length))break;
+          if(marker===0xe2 && raw.slice(i+2,i+6)==="MPF\x00")multiPicture=true;
           if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker)){
             if(length>=8){height=word(i+3);width=word(i+5);}
-            break;
           }
           i+=length;
         }
       }
       if(!width || !height)throw Error("이미지 파일의 크기를 확인할 수 없습니다.");
-      return {width,height,bytes:raw.length};
+      return {width,height,bytes:raw.length,multiPicture};
     }
-    async function readImage(file){
+    // 261207TT003U_FIX03: 일반 사진은 선택기가 전달한 바이트로 형식을 판별하고 MPO는 단일 JPEG로 그린다.
+    async function readPhoto(file){
+      const header=new Uint8Array(await file.slice(0,8).arrayBuffer());
+      const jpeg=header[0]===255 && header[1]===216;
+      const png=[137,80,78,71,13,10,26,10].every((b,i)=>header[i]===b);
+      if(!jpeg && !png){
+        if(/\.(dng|raw|nef|cr[23]|arw|raf|rw2|orf)$/i.test(file.name) ||
+           /raw|dng/i.test(file.type))
+          throw Error("RAW 사진은 지원하지 않습니다. JPEG로 변환한 뒤 다시 선택하세요.");
+        throw Error("미지원 형식입니다. RAW 사진은 JPEG로 변환한 뒤 다시 선택하세요. JPEG와 PNG를 지원합니다.");
+      }
+      return readImage(file.slice(0,file.size,jpeg?"image/jpeg":"image/png"),true);
+    }
+    async function readImage(file, photo=false){
       if(!["image/jpeg","image/png"].includes(file.type))throw Error("JPEG 또는 PNG 이미지를 선택하세요.");
       const url=await new Promise((resolve,reject)=>{
         const reader=new FileReader();
@@ -176,7 +208,7 @@
       // The decoded image already includes EXIF rotation, including on canvas.
       if((width>height)!==(img.naturalWidth>img.naturalHeight))[width,height]=[height,width];
       const pixels=width*height;
-      if(pixels<=12000000 && file.size<=2097152)return url;
+      if(pixels<=12000000 && file.size<=2097152 && !(photo && source.multiPicture))return url;
       const canvas=document.createElement("canvas");
       let scale=Math.min(1,Math.sqrt(12000000/pixels));
       while(scale*Math.max(width,height)>=1){

@@ -13,7 +13,7 @@ from src.race_manager import Manager
 from src.race_web import handler
 
 
-def check_date(page, form):
+def check_date(page, form, engine):
     date = form.locator("[name=date]")
     edition = form.locator("[name=edition]")
     for value in ("", "2026-12-06"):
@@ -24,7 +24,16 @@ def check_date(page, form):
         print("date", page.viewport_size["width"], value or "empty", a["width"], a["height"])
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         date.click()
-        page.keyboard.press("Escape")
+        if value and engine=="chromium":
+            page.keyboard.press("ArrowRight")
+            page.keyboard.press("Enter")
+            expect(date).to_have_value("2026-12-07")
+            date.focus()
+            page.keyboard.type("01022022")
+            expect(date).to_have_value("2026-12-07")
+            date.fill(value)
+        else:
+            page.keyboard.press("Escape")
 
 
 def run(output, mobile_engine):
@@ -45,11 +54,10 @@ def run(output, mobile_engine):
                     if device:
                         page.evaluate("document.activeElement.blur();window.scrollTo(0,0)")
                         page.evaluate("Promise.all(Array.from(document.images).map(i=>i.decode()))")
-                        page.screenshot(path=output/f"FIX02-{device}-{view}.png",full_page=True)
+                        page.screenshot(path=output/f"FIX03-{device}-{view}.png",full_page=True)
                 page.goto(base+"#record-new")
                 form=page.locator("#personal form")
-                if mobile:
-                    check_date(page,form)
+                check_date(page,form,engine)
                 for key,value in dict(name="한강 겨울 달리기",edition="제3회",date="2026-12-06",course="10 km",bib="1206",net="00:52:10",memo="겨울 강변을 달린 합성 기록입니다.").items():
                     form.locator(f"[name={key}]").fill(value)
                 capture("register")
@@ -70,8 +78,7 @@ def run(output, mobile_engine):
                 edit.click()
                 back=page.locator('#personal a[href="#records"]').first
                 assert appearance(cancel)==appearance(back)==secondary
-                if mobile:
-                    check_date(page,form)
+                check_date(page,form,engine)
                 capture("edit")
                 form.locator("[name=bib]").fill("9999")
                 cancel.click()
