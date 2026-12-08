@@ -84,6 +84,12 @@ TRITRACK_TELEMETRY_DIR="$case_dir/logs" python -m src.race_web --db "$case_dir/r
 
 로컬 서버의 `/#dashboard`, `/#records`, `/#record-new`에서 확인한다. 브라우저 검증은 임시 DB·합성 대회와 단색 JPEG/PNG용 픽셀 데이터를 사용한다. 브라우저 캡처는 지정한 디렉터리에 남긴다. 브라우저 스모크는 FIX06-PC.png와 FIX06-mobile.png를 생성하고 임시 SQLite에서 등록 건수를 확인한다. 필수값 누락, 저장 거절, 저장 성공 후 응답 유실 및 동일 티켓 재시도를 재현한다.
 
+### 261207TT003U_FIX02 화면 구조
+
+대회 기록의 등록·수정은 공통 폼에서 회차와 네이티브 대회일의 바깥 치수를 맞춘다. 상세·수정의 이동과 삭제는 등록 취소와 같은 보조 버튼 스타일을 공유한다. 목록 제목·버튼 묶음과 첫 기록 카드 사이에는 줄바꿈 후에도 12px 여백을 둔다.
+
+합성 기록 레이아웃 측정과 화면 6장 캡처는 `python -m tests.records_layout_smoke /tmp/fix02-captures`로 재현한다. 모바일은 기본 WebKit이며 Chromium으로 대체하려면 `--mobile-engine chromium`을 붙인다.
+
 ### 261207TT003U_FIX01 재현
 
 실물 iPhone의 디코더 치수 차이는 아직 확인 전이다. 합성 JPEG 4032×3024를 선택하고 브라우저의 naturalWidth와 naturalHeight가 각각 절반을 보고하게 하면 이전 버전은 원본을 보내 미리보기에서 400을 받는다. FIX01의 사진·기록증 공통 처리는 PNG IHDR 또는 JPEG SOF에서 원본 크기를 읽고, 필요한 경우 축소한 뒤 실제 전송할 이미지의 치수·바이트를 검사한다. 치수를 확인할 수 없으면 해당 첨부를 안내한다. 등록의 취소와 상세의 목록·수정은 기존 버튼 CSS를 공유하며, 모바일 등록 폼에서는 기본 날짜 선택기를 유지한다.

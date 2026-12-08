@@ -76,7 +76,8 @@
   }
   function editor(original=null) {
     const grid=el("div"),form=el("form"),preview=el("div"),status=el("p");
-    grid.className="record-grid";form.className=original?"panel":"panel record-registration";status.setAttribute("role","status");
+    // 261207TT003U_FIX02: 등록과 수정의 네이티브 입력에 같은 폼 스타일을 적용한다.
+    grid.className="record-grid";form.className="panel record-editor";status.setAttribute("role","status");
     const inputs={};
     // 261207TT002C_FIX06: 필수값 누락도 submit에서 버튼 옆 안내와 첫 오류 포커스로 처리한다.
     form.noValidate=true;
@@ -220,8 +221,8 @@
       memo.oninput();
     }
     const submit=el("button",original?"미리보기":"기록 등록");
-    // 261207TT003U_FIX01: 취소 링크에 기존 보조 버튼 스타일을 사용하고 폼 제출은 등록 버튼만 처리한다.
-    form.append(counter,submit,localLink("취소",original?"#record/"+original.id:"#records",original?"":"record-action outline"),status);
+    // 261207TT003U_FIX02: 등록·수정의 취소 링크는 동일한 보조 버튼을 사용한다.
+    form.append(counter,submit,localLink("취소",original?"#record/"+original.id:"#records","record-action outline"),status);
     let busy=false, revision=0, submission=null;
     function values(){
       return Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.type!=="file").map(([k,v])=>[k,v.value]));
@@ -373,8 +374,8 @@
       if(route.startsWith("#record/")||route.startsWith("#record-edit/")){
         const r=records.find(x=>x.id===route.split("/")[1]);
         if(!r){root.append(el("p","기록을 찾을 수 없습니다."));return;}
-        // 261207TT003U_FIX01: 상세 이동 링크에 목록의 보조·기본 버튼 스타일을 재사용한다.
-        root.append(localLink("목록","#records",route.startsWith("#record/")?"record-action outline":""));
+        // 261207TT003U_FIX02: 상세와 수정의 목록 링크는 등록 취소와 같은 보조 버튼이다.
+        root.append(localLink("목록","#records","record-action outline"));
         if(route.startsWith("#record-edit/")){heading.textContent="기록 수정";root.append(editor(r));return;}
         const status=el("p"),remove=button("기록 삭제",async()=>{
           if(!confirm(r.name+" ("+r.date+") 기록을 삭제할까요?"))return;
@@ -383,7 +384,11 @@
           catch(err){status.textContent=err.message;remove.disabled=false;}
         });
         status.setAttribute("role","status");
-        root.append(detail(r),localLink("기록 수정","#record-edit/"+r.id,"record-action"),remove,status);return;
+        // 261207TT003U_FIX02: 상세의 주·보조 동작을 한 줄에서 정렬하고 각 컨트롤의 의미를 유지한다.
+        const actions=el("div");actions.className="record-detail-actions";
+        remove.className="record-action outline";
+        actions.append(localLink("기록 수정","#record-edit/"+r.id,"record-action"),remove);
+        root.append(detail(r),actions,status);return;
       }
       const bar=el("div"),actions=el("nav");
       bar.className="record-list-heading";heading.replaceWith(bar);bar.append(heading,actions);
