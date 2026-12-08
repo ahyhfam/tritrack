@@ -73,3 +73,34 @@
 .record-card .record-certificate img{height:auto;object-fit:contain}
 /* 261207TT002C_FIX06: 단일 등록 버튼 옆에 처리 상태와 오류를 줄바꿈해 표시한다. */
 .record-grid form [role="status"]{overflow-wrap:anywhere;color:#65394f}
+
+.record-list-heading,.record-list-heading nav{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.record-list-heading{justify-content:space-between}
+.record-list-heading nav a,.record-action{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:0;height:34px;padding:0 12px;border-radius:8px;background:#7045a6;color:white;text-decoration:none}
+.record-list-heading nav a[aria-current],.record-action.outline{border:1px solid #cbb9df;background:#f5effa;color:#603b89}
+.record-list-heading nav a[aria-current]::before{content:"☷";margin-right:5px}
+@media(max-width:600px){.record-list-heading nav a,.record-action{height:40px}}
+
+/* 261207TT003U_FIX02: 제목과 버튼이 줄바꿈되어도 마지막 행과 첫 카드의 바깥 테두리를 분리한다. */
+.record-list-heading h1{margin-block:0}
+.record-list-heading nav{align-self:flex-end}
+.record-list-heading + .record-cards{margin-top:12px}
+/* 261207TT003U_FIX02: 상세의 링크와 삭제 버튼은 공통 높이와 글꼴로 중앙 정렬한다. */
+.record-detail-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.record-action{font:inherit;vertical-align:middle}
+/* 261207TT003U_FIX02: 회차의 기본 줄 높이와 패딩을 기준으로 네이티브 날짜의 바깥 테두리를 맞춘다. */
+@media(max-width:700px){
+  #personal .record-editor input:is([type="date"],[type="text"]){
+    box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:calc(1lh + 20px);margin:0;padding:9px;
+  }
+  .record-editor input[type="date"]::-webkit-date-and-time-value{margin:0;text-align:start}
+  .record-editor{min-width:0}
+}
+
+/* 261207TT003U_FIX03: 네이티브 날짜의 고유 최소 크기 대신 회차와 같은 외곽에 달력 컨트롤을 배치한다. */
+.record-date-box{position:relative;display:block;width:100%;height:calc(1lh + 20px);min-width:0}
+#personal .record-editor .record-date-box input[type="date"]{
+  position:absolute;inset:0;box-sizing:border-box;
+  width:100%;height:100%;min-width:0;min-height:0;max-width:100%;max-height:100%;
+  margin:0;appearance:none;-webkit-appearance:none;background-color:#f1f1f1;
+}

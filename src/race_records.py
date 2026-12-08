@@ -44,7 +44,14 @@ def validate_record(data):
     if not isinstance(photos, list) or len(photos) > 5:
         raise ValueError("사진은 최대 5장입니다.")
     certificate = data.get("certificate")
-    return record, [clean_image(photo) for photo in photos], clean_image(certificate) if certificate is not None else None
+    # 261207TT003U_FIX03: 서버 검증 실패도 원본 선택 순서의 일반 사진 번호로 표시한다.
+    cleaned = []
+    for position, photo in enumerate(photos, 1):
+        try:
+            cleaned.append(clean_image(photo))
+        except ValueError as exc:
+            raise ValueError(f"사진 {position}: {exc}") from exc
+    return record, cleaned, clean_image(certificate) if certificate is not None else None
 
 
 # 261207TT002C_FIX04: 기록증과 일반 사진에 동일한 한도와 메타데이터 제거를 적용한다.
@@ -56,7 +63,10 @@ def clean_image(photo):
         raise ValueError("사진 한 장은 최대 2MiB입니다.")
     try:
         with Image.open(BytesIO(raw)) as image:
-            if image.format not in ("PNG", "JPEG") or image.width * image.height > 12000000:
+            # 261207TT003U_FIX03: 전송 형식 오류와 실제 화소 초과를 구분하고 기존 한도를 적용한다.
+            if image.format not in ("PNG", "JPEG"):
+                raise ValueError("미지원 이미지 형식입니다. 표준 JPEG 또는 PNG를 선택하세요.")
+            if image.width * image.height > 12000000:
                 raise ValueError("JPEG/PNG, 최대 1200만 화소까지 지원합니다.")
             image.load()
             # Re-encode pixel data only, dropping uploaded location/EXIF metadata.
@@ -65,6 +75,10 @@ def clean_image(photo):
             return output.getvalue()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise ValueError("이미지를 확인하세요.") from exc
+
+
+class RecordConflict(ValueError):
+    pass
 
 
 class Records:
@@ -127,6 +141,8 @@ class Records:
             raise ValueError("입력값을 다시 미리보기 하세요.")
         record, photos, certificate = validate_record(data)
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self.check_deleted(db, key)
             if not db.execute("INSERT OR IGNORE INTO personal_record VALUES(?,?)", (key, json.dumps(record))).rowcount:
                 return key
             if certificate is not None:
@@ -134,12 +150,60 @@ class Records:
             db.executemany("INSERT INTO personal_photo VALUES(?,?,?)", ((key,i,p) for i,p in enumerate(photos)))
         return key
 
+    @staticmethod
+    def check_deleted(db, key):
+        db.execute("CREATE TABLE IF NOT EXISTS deleted_record(id TEXT PRIMARY KEY)")
+        if db.execute("SELECT 1 FROM deleted_record WHERE id=?", (key,)).fetchone():
+            raise RecordConflict("삭제된 기록입니다. 목록을 다시 불러오세요.")
+
+    def change(self, data, *, delete=False):
+        key, revision = data["id"], data["revision"]
+        if not re.fullmatch("[0-9a-f]{32}", key) or type(revision) is not int:
+            raise ValueError("기록 식별자를 확인하세요.")
+        if not delete:
+            draft = data["data"]
+            record, photos, certificate = validate_record(draft)
+            keep = data["keepPhotos"]
+            if (not isinstance(keep, list) or len(keep) + len(photos) > 5
+                    or any(type(i) is not int or i < 0 for i in keep) or len(set(keep)) != len(keep)):
+                raise ValueError("사진 선택을 확인하세요.")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT payload FROM personal_record WHERE id=?", (key,)).fetchone()
+            old = json.loads(row[0]) if row else {}
+            if not row or old.get("revision", 0) != revision:
+                raise RecordConflict("기록이 변경되었거나 삭제되었습니다. 목록에서 다시 불러오세요.")
+            if delete:
+                self.check_deleted(db, key)
+                db.execute("INSERT INTO deleted_record VALUES(?)", (key,))
+                db.execute("DELETE FROM personal_certificate WHERE record=?", (key,))
+                db.execute("DELETE FROM personal_photo WHERE record=?", (key,))
+                db.execute("DELETE FROM personal_record WHERE id=?", (key,))
+                return key
+            record.pop("target", None)
+            if "target" in old:
+                record["target"] = old["target"]
+            record["revision"] = revision + 1
+            db.execute("UPDATE personal_record SET payload=? WHERE id=?", (json.dumps(record), key))
+            if "certificate" in draft:
+                db.execute("DELETE FROM personal_certificate WHERE record=?", (key,))
+                if certificate is not None:
+                    db.execute("INSERT INTO personal_certificate VALUES(?,?)", (key, certificate))
+            positions = [i for i, in db.execute("SELECT position FROM personal_photo WHERE record=? ORDER BY position", (key,))]
+            if any(i not in positions for i in keep):
+                raise ValueError("기존 사진을 확인하세요.")
+            if keep != positions or photos:
+                retained = [db.execute("SELECT data FROM personal_photo WHERE record=? AND position=?", (key, i)).fetchone()[0] for i in keep]
+                db.execute("DELETE FROM personal_photo WHERE record=?", (key,))
+                db.executemany("INSERT INTO personal_photo VALUES(?,?,?)", ((key,i,p) for i,p in enumerate(retained + photos)))
+        return key
+
     def list(self):
         with closing(self.connect()) as db:
             rows = db.execute("""SELECT r.id,r.payload,count(p.position), c.record FROM personal_record r
                 LEFT JOIN personal_certificate c ON c.record=r.id
                 LEFT JOIN personal_photo p ON p.record=r.id GROUP BY r.id ORDER BY json_extract(r.payload,'$.date') DESC,r.rowid DESC""")
-            return [dict(json.loads(payload), id=key, certificate=f"/record-certificate/{key}" if cert else None, photos=[f"/record-photo/{key}/{i}" for i in range(count)]) for key,payload,count,cert in rows]
+            return [dict({"revision": 0, **json.loads(payload)}, id=key, certificate=f"/record-certificate/{key}" if cert else None, photos=[f"/record-photo/{key}/{i}" for i in range(count)]) for key,payload,count,cert in rows]
 
     def certificate(self, key):
         with closing(self.connect()) as db:
