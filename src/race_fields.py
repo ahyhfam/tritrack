@@ -33,6 +33,15 @@ def gaps(edition, rows):
                 for field in ("start","close"):
                     if row.get(field) is None:
                         fields.discard(field)
+        # 261208TT001U_FIX03: 명시된 날짜형 접수값에는 가상의 시각을 요구하지 않는다.
+        if row.get("core_guide"):
+            from datetime import date
+            for field in ("start","close"):
+                try:
+                    date.fromisoformat(row.get(field))
+                except (ValueError,TypeError):
+                    continue
+                fields.discard(field)
         if not edition:
             fields.add("edition")
         if fields:
@@ -76,6 +85,10 @@ def course_periods(text, rows):
 def scoped_fields(text, rows):
     values = course_periods(text, rows)
     values.update({(course, "fee"): fee for course, fee in course_fees(text, rows).items()})
+    for course in rows:
+        methods = set(re.findall(re.escape(course) + r"\s*접수\s*방식\s*[:：]?\s*(선착순|래플)",text,re.I))
+        if len(methods) == 1:
+            values[course,"registration_method"] = methods.pop()
     return values
 
 

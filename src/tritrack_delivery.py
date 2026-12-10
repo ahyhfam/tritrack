@@ -35,7 +35,7 @@ def credentials(channel):
     return token
 
 
-def deliver(db, channel, token, transport, schedule=None):
+def deliver(db, channel, token, transport, schedule=None, only=None):
     """Caller holds the batch lock. Commit uncertainty before crossing the network."""
     if db.execute("PRAGMA application_id").fetchone()[0] != PRODUCTION_ID:
         raise ValueError("실수집 전용 DB를 지정하세요.")
@@ -45,6 +45,8 @@ def deliver(db, channel, token, transport, schedule=None):
         versions = []
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='delivery_versions'").fetchone():
             versions = db.execute("SELECT target,revision FROM delivery_versions WHERE event_id=?", (event_id,)).fetchall()
+        if only is not None and {target for target, _ in versions} != {only}:
+            continue
         if versions and schedule is None:
             continue
         payload = json.loads(message)

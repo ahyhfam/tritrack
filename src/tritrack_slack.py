@@ -43,8 +43,8 @@ def representative(kind):
 
 
 def slack(channel, event, token):
-    payload = dict(channel=channel, text=event["title"] + "\n" + encode(
-        {k: v for k, v in event.items() if k != "title"}), mrkdwn=False,
+    from .race_messages import render
+    payload = dict(channel=channel, text=render(event), mrkdwn=True, link_names=False,
         unfurl_links=False, unfurl_media=False)
     request = Request("https://slack.com/api/chat.postMessage", data=encode(payload).encode(),
                       headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
