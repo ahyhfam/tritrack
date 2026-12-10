@@ -8,7 +8,7 @@ import json
 from .cherry_source import KST
 from .race_fields import gaps, instant
 
-LABELS = {"start": "접수 시작일", "close": "접수 마감일", "fee": "참가비"}
+LABELS = {"event_start": "대회일자", "start": "접수 시작일", "close": "접수 마감일", "fee": "참가비"}
 TYPO, BUG, HOLD = "주최 측 오기입", "배치 오류", "판단 보류"
 
 
@@ -106,6 +106,11 @@ def reconcile(db, registry, target, edition, rows, reason):
                     row.setdefault("field_status", {})[field] = "근거 불일치"
                 else:
                     row.get("field_status", {}).pop(field, None)
+                    if field == "event_start":
+                        row.get("field_status", {}).pop("race",None)
+                        if row.get("race") and row["race"][:10] != row["event_start"]:
+                            row.pop("race")
+                            row["evidence"].pop("race",None)
                 db.execute(
                     "INSERT OR REPLACE INTO review_items VALUES(?,?,?,?)",
                     (target, course, field, json.dumps(item)),
@@ -134,7 +139,8 @@ def decide(manager, path, data):
 
     with manager.writer(), batch_reader(path), closing(manager.connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        target = db.execute("SELECT * FROM targets WHERE id=? AND active=1", (data["target"],)).fetchone()
+        # 261208TT001U_FIX03: 검토 저장 직전에 삭제된 등록을 배제한다.
+        target = db.execute("SELECT * FROM targets WHERE is_deleted='N' AND id=? AND active=1", (data["target"],)).fetchone()
         if not target:
             raise ValueError("활성 대회를 확인하세요.")
         batch = snapshot(path, [target], saving=True)[target["id"]]

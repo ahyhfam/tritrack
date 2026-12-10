@@ -81,3 +81,71 @@ header nav a{display:inline-flex;align-items:center;min-height:44px}
 /* 261207TT002C_FIX01: 시안 A의 실제 글씨 폭에 맞추고 동일 원본 워드마크를 유지한다. */
 .masthead .brand{width:18.3%;max-width:260px}
 @media(max-width:540px){.masthead .brand{width:36.8%;max-width:164px}}
+
+/* 261209TT001U_FIX03: 상세 상단과 운영 결과를 독립 카드로 나누고 모바일 순서는 유지한다. */
+#details .detail-layout{background:#f6f1fa;color:#302039}
+#details .detail-results{margin-block-start:1rem;overflow-wrap:anywhere}
+#details .detail-results>h3:first-child{margin:0;color:#652963}
+#details .detail-results>h3:first-child+p{background:#f1eaf4;border-radius:8px;padding:.65rem .85rem}
+#details .detail-guidance{padding-block-start:1rem;margin-block-start:1rem;border-top:1px solid #e2d7e5}
+#details .detail-guidance h3{margin:0;color:#652963}
+#details .detail-guidance ul{padding-inline-start:1.3rem;margin:.55rem 0 0}
+#details .detail-guidance li+li{margin-top:.4rem}
+#details .detail-card{display:flex;align-items:center;gap:1rem;background:white;border-radius:18px;margin:.6rem 0;padding:1rem;overflow-wrap:anywhere}
+#details .detail-card>div{min-width:0}
+#details .detail-card h3,#details .detail-links h3{margin:0 0 .2rem;color:#652963;font-size:1rem}
+#details .detail-card strong{font-size:clamp(1.15rem,3vw,1.6rem)}
+#details .detail-card small{display:block;color:#5c4c60}
+.detail-icon{background:#f1eaf4;color:#652963;border-radius:50%;width:3rem;height:3rem;flex:none;display:grid;place-items:center;font-size:1.8rem}
+#details .detail-links{background:#f1eaf4;border-radius:16px;margin:1rem 0;padding:1rem}
+#details .detail-links a{display:flex;justify-content:space-between;padding:.55rem 0;color:#572459;border-bottom:1px solid #e2d7e5}
+#details .detail-links a:last-child{border:0}
+#details .detail-links a::after{content:"↗"}
+
+#details .batch-values{margin:.5rem 0;padding:.7rem .9rem;background:#fff;border:1px solid #e2d7e5;border-radius:10px}
+#details .batch-values summary{cursor:pointer;font-weight:700}
+
+.detail-icon svg{width:1.6rem;height:1.6rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+#details .missing-field{display:table;margin:.35rem 0;padding:.2rem .65rem;border-radius:1rem;color:#652963;background:#f1eaf4}
+
+/* 261209TT001U_FIX01: 모바일은 기존 박스 순서를 유지하고 넓은 상세에서만 요약과 관리를 2:1로 나눈다. */
+#details :is(.detail-cards,.detail-sidebar,.detail-actions){display:contents}
+#details .detail-wide-label{display:none}
+/* 261209TT001U_FIX03: 모바일 체크 한 줄은 유지하고 PC에서만 신청 제목을 보인다. */
+#details .detail-application{display:contents}
+#details .detail-application h3{display:none}
+@media(min-width:1024px){
+  #details .detail-layout{background:#fff;padding:clamp(1.25rem,2vw,2rem)}
+  /* 261209TT001U_FIX03: 전체 폭 헤더가 긴 대회명에 맞춰 늘어나고 본문은 그 아래에 놓인다. */
+  #details .detail-introduction{grid-column:1/-1;overflow-wrap:anywhere}
+  #details .detail-introduction>h2{border-inline-start:4px solid #652963;padding-inline-start:.55rem;color:#652963;margin:0}
+  #details .detail-introduction>h2+p{font-size:clamp(2rem,3vw,3rem);font-weight:750;line-height:1.22;margin:.65rem 0 0}
+  #details .detail-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:1rem;align-items:start}
+  #details .detail-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"calendar clock" "pin route";gap:1rem}
+  #details [data-kind=calendar]{grid-area:calendar}
+  #details [data-kind=clock]{grid-area:clock}
+  #details [data-kind=pin]{grid-area:pin}
+  #details [data-kind=route]{grid-area:route}
+  #details .detail-card{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;align-items:center;gap:.35rem .85rem;margin:0;min-height:12rem;padding:1.4rem;border:1px solid #e2d7e5;border-radius:12px}
+  #details .detail-card>div{display:contents}
+  #details .detail-card h3{margin:0;color:#302039;font-size:1.15rem}
+  #details .detail-wide-label{display:inline}
+  #details .detail-narrow-label{display:none}
+  #details .detail-card :is(strong,small){grid-column:1/-1}
+  #details .detail-card strong{margin-top:.8rem;font-size:clamp(1.35rem,2vw,2rem);line-height:1.3}
+  /* 261209TT001U_FIX03: PC 세 영역에 남는 세로 여백을 나누고 제목과 경계선을 맞춘다. */
+  #details .detail-sidebar{display:flex;flex-direction:column;align-self:stretch;gap:1rem;min-width:0}
+  #details .detail-application{display:block;order:-1}
+  #details .detail-application label{display:inline-flex;align-items:center;gap:.55rem}
+  #details .detail-sidebar section h3{display:block;margin:0 0 .65rem;color:#652963;font-size:1rem;font-weight:700}
+  #details .detail-links{margin:0;padding:0;background:transparent;border-radius:0}
+  #details .detail-sidebar:has(.detail-application) .detail-links,#details .detail-guidance{margin:0;padding-top:1rem;border-top:1px solid #e2d7e5}
+  #details .detail-application,#details .detail-links{flex-grow:1}
+  #details .detail-links a{border:0;overflow-wrap:anywhere}
+  #details .detail-results{background:#fff}
+  #details .detail-results h3:first-child{margin-top:0}
+  #details .detail-results table{min-width:0;table-layout:fixed}
+  #details .detail-results :is(td,th){padding:.35rem .2rem;white-space:normal;overflow-wrap:anywhere}
+  #details .detail-results :is(input,select,button){max-width:100%;min-width:0}
+}

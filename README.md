@@ -3,6 +3,20 @@ TriTrack Project. (Ai 자동화)
 
 ## 개요
 
+공식 인스타그램 프로필은 대회 등록·수정 시 선택 입력한다. 웹 수동 조회와 등록 목록을 사용하는 배치는 공식 홈페이지와 접수처를 먼저 확인한다. 마지막 확정 대회일이 지나면 상세에서 지난 대회와 새 회차 미확인을 표시한다. 지난 회차는 활성 수집 대상으로 남고 새 회차가 확정되어도 이력을 조회할 수 있다.
+
+**Instagram 보조 조회**는 Facebook 페이지에 연결한 TriTrack 전문 계정 하나로 Business Discovery를 호출한다. 웹과 배치 서버의 비공개 환경 설정에 `TRITRACK_META_IG_USER_ID`(TriTrack Instagram 전문 계정 ID), `TRITRACK_META_USER_TOKEN`(Facebook Login 사용자 토큰), `TRITRACK_META_VERSION`(앱이 지원하는 버전, 예: `v27.0`)을 제공한다. 등록 프로필 URL의 username이 조회 대상이다. 공개 Business·Creator 계정을 지원하며 연령 제한 계정은 조회할 수 없다. 계정이나 권한이 준비되지 않으면 프로필 링크와 상태를 표시하고 기존 웹 수집을 계속한다. 토큰은 HTTPS Authorization 헤더에만 넣는다.
+
+필수 권한은 `instagram_basic`, `instagram_manage_insights`, `pages_read_engagement`이다. Business Manager를 통해 페이지 역할을 부여받았다면 `ads_read` 또는 `ads_management`도 필요하다. 앱 역할 사용자의 테스트와 외부 앱 사용자의 접근 요건은 다르다. 후자를 지원할 때는 필요한 권한의 Advanced Access와 App Review 승인 상태를 앱 대시보드에서 확인한다. [Business Discovery 가이드](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-facebook-login/business-discovery) · [필수 권한 및 페이지 조회 명세](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/business_discovery)
+
+중첩된 media 응답의 after 커서로 다음 페이지를 구성한다. 날짜·정렬 파라미터는 전송하지 않는다. 웹 수동 조회와 배치는 고정된 조회 기간과 커서를 공유하고 로컬에서 게시 시각과 ID를 확인한다. 초기 보완 범위는 12개월·최대 30건이다. 여러 페이지면 범위 안의 최신 유효 공지를 선택하고, 30건 뒤에 커서가 남으면 과거 미확인 범위를 표시한다. 이후에는 최초 범위 종료 시각부터 신규 구간을 추적한다. 기존 회차의 첫 조회는 KST 당일 자정부터 시작한다. 증분 조회에서는 오래된 글이나 중복 ID를 만나도 페이지 끝까지 이어가며, 오류가 나면 같은 구간에서 재개한다.
+
+수동 **정보 갱신**은 체크한 활성 등록만 예약 배치와 같은 공식 수집 경로로 조회한다. 핵심값은 대회일과 신청 기간이다. 날짜만 공개되면 해당 날짜만 표시하고, 공통 접수와 종목별 접수를 구분한다. 회차·종목·참가비·접수방식 누락만으로 Instagram 과거 조회를 시작하지 않는다. 미리보기에서 불확실한 항목과 출처를 확인하고 **변경 저장**으로 반영한다.
+
+등록 삭제는 원본 행에 `is_deleted=Y`를 기록한다. 삭제된 ID와 이력은 보존되며 같은 대회를 다시 등록하면 별도 ID로 다음 배치에 편입된다. 요강에서 표시 회차를 나중에 확인해도 같은 내부 행사로 연결되면 기존 신청 체크와 알림 이력을 유지한다. 일정이 달라지고 동일 행사임을 확인할 근거가 부족하면 연결을 보류한다.
+
+신규 회차는 최초 한 번, 같은 회차는 확정 대회일이나 종목별 접수 시작·마감 변경 시 한 메시지로 안내한다. 출처 충돌은 항목별 검토 대상으로 표시한다. 오류 메시지는 발생시각·대회·단계·오류 유형·실행 ID를 담는다.
+
 비공개 웹의 **Dashboard**에서 KST 기준 개최일·접수기간과 코스별 정원을 월별로 확인한다. 날짜를 확정할 수 없는 대회는 별도로 표시한다. 대회관리 상세의 ‘내가 신청한 대회’ 체크는 회차 단위로 보관한다. 장비 가격은 준비 중이다.
 
 **대회 기록**은 대회명·회차·일자·종목·배번호를 직접 입력한다. 넷타임은 필수이고 건타임은 선택이다. 등록 폼 작성 중 PC와 모바일에서 기록증 바로 아래에 레이스 메모를 표시한다. 메모가 비면 배번호형 카드 장식을 유지한다. 일반 대회사진은 저장 후 상세의 사진 모음에서 확인한다. 모바일에서는 폼 아래 기록증과 메모가 실시간으로 갱신된다. ‘기록 등록’을 한 번 누르면 내부 검증·티켓 발급을 거쳐 저장하고 상세로 이동하며 네 줄 메모의 줄바꿈은 상세까지 유지된다. 등록·상세·목록·대시보드는 업로드한 기록증 1장을 우선 표시하며, 없으면 직접 입력한 값으로 기본 기록증을 표시한다. 기록증은 교체·제거할 수 있고 대회 사진 모음은 별도로 최대 5장을 받는다. JPEG/PNG 파일 헤더에서 읽은 원본 치수 또는 파일 크기가 1200만 화소 또는 2MiB를 초과하면 브라우저에서 방향과 비율을 유지해 전송 한도 안으로 줄인다. 브라우저는 변환 결과의 헤더 치수와 실제 바이트 수를 다시 확인한다. 서버는 이미지를 재검증하고 메타데이터를 제거한다. 메모는 UTF-8 300바이트까지다. 상세에서 기존 값과 첨부를 불러와 수정·미리보기·저장하거나 대회명과 일자를 확인해 삭제할 수 있다.
@@ -23,7 +37,7 @@ Grafana 설정, Loki 로그, Prometheus 시계열은 이름이 고정된 외부 
 
 경주벚꽃마라톤 수동 수집기는 대회요강과 같은 회차의 접수 공지를 대조해 종목별 마지막 정상값을 별도 SQLite에 보관한다. 신규 회차와 유효한 변경은 실행 결과 JSON에서 확인할 수 있다.
 
-로컬 웹의 **대회 관리**에서 활성 대회 중 운영 수집기가 지원하는 대회를 선택해 공식 자료를 조회한다. 미리보기에서 변경 전후와 근거를 확인하고 **변경 저장**을 눌러 웹 DB에 수동 확인 이력을 남긴다. 지원 대회는 등록 직후 체크할 수 있고 배치 이력이 없으면 ‘기존값 없음’부터 비교한다. 체크하거나 해제하면 편집·상세가 닫힌다. 미저장 입력이 있을 때 초기화를 취소하면 입력과 체크 목록을 유지한다.
+로컬 웹의 **대회 관리**에서 등록한 활성 대회를 선택해 공식 자료를 조회한다. 미리보기에서 변경 전후와 근거를 확인하고 **변경 저장**을 눌러 웹 DB에 수동 확인 이력을 남긴다. 활성 대회는 등록 직후 체크할 수 있고 배치 이력이 없으면 ‘기존값 없음’부터 비교한다. 체크하거나 해제하면 편집·상세가 닫힌다. 미저장 입력이 있을 때 초기화를 취소하면 입력과 체크 목록을 유지한다.
 
 8040 대회관리 목록에서 웹 수동 검증과 Jenkins의 최근 운영 배치 결과를 각각 확인할 수 있다. 대회명을 누르면 이번 관측과 마지막으로 저장된 회차의 확정값, 항목별 공식 출처를 볼 수 있다.
 
@@ -43,6 +57,14 @@ python -m src.race_web --port 8040 --db "${WEB_DB:?웹 등록 DB 경로 필요}"
 
 ```mermaid
 flowchart LR
+    Official[공식 홈페이지·접수처] --> Edition[회차·대회일 판정]
+    Auth[TriTrack 전문 계정 · Facebook Login] --> Meta[Meta Business Discovery]
+    Profile[등록 프로필의 username] --> Meta
+    Meta --> Cursor[대상별 기간·커서·게시물 ID]
+    Cursor --> Edition
+    Edition --> Archive[지난 대회·새 회차 미확인]
+    Edition --> Review[항목별 근거 확인]
+    Review --> Notify[신규 회차 또는 확정 일정 변경 알림]
     Registry[대회관리 등록·확정값] --> Calendar[KST 월별 캘린더]
     Snapshot[공식 배치 스냅샷 읽기 전용] --> Calendar
     Source[직접 입력 폼] --> Live[실시간 기록증과 메모]
@@ -185,7 +207,7 @@ flowchart LR
     Check -->|유효한 변경과 이력| Web
 ```
 
-1. 대회 요강 URL과 대회 공지 URL을 등록한다. 지원 여부는 `src/race_plans.py`의 운영 등록 주소 쌍과 경주 공식 별칭을 따른다. 미지원·비활성 대회는 목록에 사유가 표시된다.
+1. 대회 요강 URL과 대회 공지 URL을 등록한다. 활성 대회는 등록 원본을 수동으로 조회할 수 있다. 전용 계획이 없으면 예약 배치와 같은 일반 수집기를 사용한다.
 2. 체크한 뒤 **정보 갱신**을 누른다. 대회별 공식 수집기를 한 번 호출하고 코스·항목별 근거, 변경 전후와 KST 시각을 표시한다. 취소하거나 다른 메뉴로 이동하면 저장하지 않는다.
 3. **변경 저장**을 누르면 유효한 변경을 웹 DB에 한 트랜잭션으로 저장한다. 실패·미공개·근거 충돌은 확정값을 유지한다. 미리보기 유효시간은 15분이다. 기준이 바뀌거나 서버가 재시작되면 재조회한다.
 4. 목록의 대회명을 눌러 상세에서 수동 확인과 운영 배치를 각각 확인한다. 코스별 표는 좁은 화면에서 좌우로 스크롤할 수 있다.
@@ -751,3 +773,22 @@ flowchart LR
 The shared hero, heading icons, registration shoe illustration and two memo pin images use the approved mockup crops under `src/race_ui/approved_002c`. See the manifest and validate files with `sha256sum -c SHA256SUMS` inside that directory. The HTTP handler exposes only fixed approved filenames. When testing through the private web proxy, its route policy must separately allow the explicit static assets and the authenticated records routes; do not publicly expose this local-only service.
 
 - **261207TT002C_FIX01, certificate and registration design:** Detail B's ribbon, emblem and medal and Registration C's heading icon are original mockup crops listed in the approved asset manifest. Detail and save preview share the certificate renderer; race metadata and times are real text, never part of the artwork. Check the wordmark ratio, both certificate views, and registration icon at 1280, 768 and 375 CSS pixels using `python -m tests.records_browser_smoke <capture-dir>`.
+
+### 261209TT001U 격리 실수집 검증
+
+웹 등록 성공 후 새 활성 ID 하나를 비동기로 수집한다. 동일 등록의 편집은 다음 예약 수집에서 확인한다. 등록 실패는 공식 대회일 또는 접수기간의 근거가 없을 때 기록한다. 정보 수정 후에는 실패 상태가 해제된다.
+
+테스트 환경에는 별도의 웹 등록 DB, 배치 DB, 테스트 채널과 테스트 봇 토큰을 설정한다. 두 DB 환경변수는 절대 경로다. 아래 초기화는 새 테스트 배치 DB에 한 번만 실행한다. 테스트용 웹 DB는 먼저 웹 관리 화면에서 생성한다.
+
+```sh
+python -m src.tritrack --live --test-collection --production-db "$TRITRACK_TEST_BATCH_DB" --import-targets "$TRITRACK_TEST_REGISTRY_DB"
+python -m src.race_web --db "$TRITRACK_TEST_REGISTRY_DB" --batch-db "$TRITRACK_TEST_BATCH_DB"
+```
+
+테스트 웹 등록과 다음 명령은 같은 수집·저장·발송 코드를 사용한다. 발송에는 `TRITRACK_APPROVED_TEST_CHANNEL`과 `TRITRACK_TEST_SLACK_BOT_TOKEN`을 사용한다. 명령 실행 시 외부 조회 및 테스트 채널 발송이 발생한다.
+
+```sh
+python -m src.tritrack --live --test-collection --production-db "$TRITRACK_TEST_BATCH_DB" --registry-db "$TRITRACK_TEST_REGISTRY_DB" --send-slack "$TRITRACK_APPROVED_TEST_CHANNEL"
+```
+
+외부 발송 없이 웹 등록부터 전송까지 확인하려면 `python -m pytest -q tests/test_261209.py`를 실행한다. 이 테스트는 공식 응답과 Slack 전송을 대체하고 별도 임시 DB와 로컬 웹 서버를 사용한다.

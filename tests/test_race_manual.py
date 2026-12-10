@@ -32,7 +32,7 @@ def site(tmp_path):
         if name in overrides:
             return overrides[name]()
         return public_snapshot(name,False)
-    with ThreadingHTTPServer(("127.0.0.1",0), handler(manager,batch,collect)) as server:
+    with ThreadingHTTPServer(("127.0.0.1",0), handler(manager,batch,collect,dispatch=lambda *_: None)) as server:
         url = f"http://127.0.0.1:{server.server_port}"
         thread = Thread(target=server.serve_forever)
         thread.start()
@@ -101,7 +101,8 @@ def test_cancel_during_collection_and_invalid_selection(site):
     _, manager, batch, calls, overrides=site
     manager.save("비활성",*list(SOURCES.values())[3],False,4)
     unsupported=manager.save("미지원","https://example.invalid/g","https://example.invalid/n",True)
-    for ids in ([],[4],[unsupported]):
+    assert next(t for t in request(site,"targets") if t["id"]==unsupported)["supported"]
+    for ids in ([],[4]):
         with pytest.raises(HTTPError):
             request(site,"refresh",ids=ids,token=str(uuid4()))
     assert not calls

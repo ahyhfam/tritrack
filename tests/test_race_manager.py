@@ -218,6 +218,7 @@ def test_sport_migration_and_collection_identity(tmp_path):
     manager.save(before["name"], GUIDE, LIST, True, target, sport="트레일 러닝")
     assert manager.view()[0] == {**before, "sport": "트레일 러닝"}
     with closing(manager.connect()) as db:
-        assert tuple(db.execute("SELECT * FROM enrollment").fetchone()) == enrollment
+        updated = tuple(db.execute("SELECT * FROM enrollment").fetchone())
+        assert updated[1] == enrollment[1] + 1 and updated[2:] == enrollment[2:]
     with pytest.raises(ValueError):
         manager.save(before["name"], GUIDE, LIST, True, target, sport="사이클")

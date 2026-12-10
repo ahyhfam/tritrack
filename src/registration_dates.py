@@ -109,7 +109,10 @@ def changed_confirmed_dates(db, target, edition, rows):
         before = {signature(p) for p in prior.get("registration_dates", [])}
         after = {signature(p) for p in current.get("registration_dates", [])}
         if before and before != after:
-            return True
+            windows = current.get("registration_dates", [])
+            if (not windows or assessment(current) or any(p.get("year_source") for p in windows)
+                    or {(p[0],p[1]) for p in before} != {(p[0],p[1]) for p in after}):
+                return True
         if after:
             for field in ("start", "close"):
                 if prior.get(field) and not current.get(field):

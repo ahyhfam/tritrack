@@ -36,10 +36,16 @@ def install(db):
     db.execute("INSERT OR IGNORE INTO enrollment(target) SELECT id FROM targets")
     db.execute("""CREATE TRIGGER IF NOT EXISTS enrollment_insert AFTER INSERT ON targets BEGIN
         INSERT INTO enrollment(target) VALUES(new.id); END""")
+    columns = {c[1] for c in db.execute("PRAGMA table_info(targets)")}
+    if "registration_failed" not in columns:
+        db.execute("ALTER TABLE targets ADD COLUMN registration_failed TEXT NOT NULL DEFAULT 'N' CHECK(registration_failed IN ('N','Y'))")
+    db.execute("DROP TRIGGER IF EXISTS instagram_revision")
+    db.execute("DROP TRIGGER IF EXISTS enrollment_update")
     db.execute("""CREATE TRIGGER IF NOT EXISTS enrollment_update AFTER UPDATE ON targets
         WHEN new.active != old.active OR new.guide != old.guide OR new.notice != old.notice OR new.name != old.name
+          OR new.instagram IS NOT old.instagram
         BEGIN UPDATE enrollment SET revision=revision+1, rule=NULL,state='검증 대기',
-        reason=NULL, checked=NULL,due=NULL,retries=0 WHERE target=new.id; END""")
+        reason=NULL, checked=NULL,due=NULL,retries=0 WHERE target=new.id; UPDATE targets SET registration_failed='N' WHERE id=new.id; END""")
 
 
 def connect(path, mode):
@@ -61,7 +67,7 @@ def production_rows(db):
                            "settings":"mode,running", "previews":"message", "faults":"target,stage,kind", "pending_errors":"message"}.items():
         db.execute(f"SELECT {columns} FROM {table} LIMIT 0")
     rows = db.execute("SELECT id,name,active,guide,notice FROM targets ORDER BY id").fetchall()
-    pairs = [(g,n) for _,_,_,g,n in rows if g is not None or n is not None]
+    pairs = [(g,n) for _,_,active,g,n in rows if active and (g is not None or n is not None)]
     if len(set(pairs)) != len(pairs):
         raise ValueError("중복된 배치 원본")
     if any(type(i) is not int or active not in (0, 1) for i, _, active, _, _ in rows):
@@ -71,7 +77,7 @@ def production_rows(db):
 
 def registry_rows(db):
     rows = db.execute("""SELECT id,name,active,guide,notice,revision,rule,state,retries,due
-                         FROM targets LEFT JOIN enrollment ON target=id ORDER BY id""").fetchall()
+                         FROM targets LEFT JOIN enrollment ON target=id WHERE is_deleted='N' ORDER BY id""").fetchall()
     if any(rev is None or active not in (0, 1) or state not in (PENDING,RUNNING,RETRY,REVIEW,READY)
            for _,_,active,_,_,rev,_,state,_,_ in rows):
         raise ValueError("검증 목록 확인 필요")
@@ -108,23 +114,48 @@ class Schedule(list):
         super().__init__()
         self.registry = registry
         self.revisions = {}
+        self.profiles = {}
 
     @contextmanager
     def guard(self, versions):
         with closing(connect(self.registry, "rw")) as web, web:
             web.execute("BEGIN IMMEDIATE")
             yield {target for target, revision in versions if web.execute("""SELECT 1 FROM targets JOIN enrollment ON target=id
-                WHERE id=? AND revision=? AND active=1 AND NOT EXISTS
+                WHERE id=? AND revision=? AND active=1 AND is_deleted='N' AND NOT EXISTS
                 (SELECT 1 FROM enrollment_replaced WHERE target=id)""", (target,revision)).fetchone()}
 
+    @contextmanager
+    def result_guard(self, db, versions):
+        # Commit the web failure flag, observation, and outbox event together.
+        db.execute("ATTACH DATABASE ? AS registration_web", (str(self.registry),))
+        try:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                valid = {target for target, rev in versions if db.execute("""
+                    SELECT 1 FROM registration_web.targets t JOIN registration_web.enrollment e ON e.target=t.id
+                    WHERE t.id=? AND e.revision=? AND t.active=1 AND t.is_deleted='N'
+                    AND t.registration_failed='N' AND NOT EXISTS (
+                        SELECT 1 FROM registration_web.enrollment_replaced WHERE target=t.id)
+                    """, (target,rev)).fetchone()}
+                yield valid
+        finally:
+            db.execute("DETACH DATABASE registration_web")
 
-def eligible(registry, db):
+
+def eligible(registry, db, only=None):
     existing = production_rows(db)
     selected = Schedule(registry)
+    with closing(connect(registry, "rw")) as migration, migration:
+        if "registration_failed" not in {r[1] for r in migration.execute("PRAGMA table_info(targets)")}:
+            migration.execute("BEGIN IMMEDIATE")
+            install(migration)
     with closing(connect(registry, "ro")) as web, db:
         web.execute("BEGIN")
+        if "instagram" in {r[1] for r in web.execute("PRAGMA table_info(targets)")}:
+            selected.profiles.update(web.execute("SELECT id,instagram FROM targets WHERE instagram IS NOT NULL"))
+        failed = {r[0] for r in web.execute("SELECT id FROM targets WHERE registration_failed='Y'")}
         rows = web.execute("""SELECT id,name,active,guide,notice,revision
-            FROM targets JOIN enrollment ON target=id WHERE active=1 AND id NOT IN
+            FROM targets JOIN enrollment ON target=id WHERE active=1 AND is_deleted='N' AND id NOT IN
             (SELECT target FROM enrollment_replaced) ORDER BY id""").fetchall()
         for i,name,active,g,n,rev in rows:
             try:
@@ -133,16 +164,34 @@ def eligible(registry, db):
                 continue
             selected.append((i,name,1,*pair))
             selected.revisions[i] = rev
+        if only is not None:
+            selected[:] = [r for r in selected if r[0] == only and only not in failed]
+            if not selected:
+                return selected
+        # 261208TT001U_FIX03: 삭제된 옛 배치 행의 원본·관측을 보존하고 새 활성 ID에 같은 URL을 허용한다.
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        if any(r[3]=="u" for r in db.execute("PRAGMA index_list(targets)")):
+            db.execute("ALTER TABLE targets RENAME TO previous_targets")
+            db.execute("CREATE TABLE targets(id INTEGER PRIMARY KEY,name,active,guide,notice,status,at,reason,observed)")
+            db.execute("INSERT INTO targets SELECT id,name,active,guide,notice,status,at,reason,observed FROM previous_targets")
+            db.execute("DROP TABLE previous_targets")
+            db.execute("CREATE UNIQUE INDEX active_batch_source ON targets(guide,notice) WHERE active=1")
         db.executemany("UPDATE targets SET active=0 WHERE id=?", [
-            (i,) for i,_,active,_,_ in existing if active and i not in selected.revisions])
+            (i,) for i,_,active,_,_ in existing if active and i not in selected.revisions and only is None])
+        if only is not None:
+            for _, _, _, guide, notice in selected:
+                db.execute("UPDATE targets SET active=0 WHERE id!=? AND guide=? AND notice=? AND active=1",
+                           (only,guide,notice))
         # Release outdated URL pairs together so a transfer between IDs cannot hit UNIQUE.
         for i, name, active, g, n in selected:
             db.execute("""UPDATE targets SET guide=NULL,notice=NULL,at=NULL,status=NULL,reason=NULL,observed=NULL
                 WHERE (id=? AND (guide IS NOT ? OR notice IS NOT ?))
-                   OR (id!=? AND guide=? AND notice=?)""", (i,g,n,i,g,n))
+                   OR (active=1 AND id!=? AND guide=? AND notice=?)""", (i,g,n,i,g,n))
         db.executemany("""INSERT INTO targets(id,name,active,guide,notice) VALUES(?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET name=excluded.name,active=1,
             guide=excluded.guide,notice=excluded.notice""",selected)
+    selected[:] = [row for row in selected if row[0] not in failed and (only is None or row[0] == only)]
     return selected
 
 

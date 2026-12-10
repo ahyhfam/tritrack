@@ -49,6 +49,11 @@ def main():
                 new_name,(guide,notice)=registered[-1]
                 for field,value in (("name",new_name),("guide",guide),("notice",notice)):
                     page.locator(f"#editor input[name={field}]").fill(value)
+                profile=page.locator("#editor input[name=instagram]")
+                profile.fill("https://instagram.com/p/abc")
+                page.locator("#save").click()
+                expect(page.locator("#message")).to_contain_text("프로필 주소")
+                profile.fill("https://instagram.com/race_official/?igsh=fixture")
                 page.locator("[name=sport]").select_option("마라톤")
                 page.locator("#save").click()
                 new_pick=page.get_by_role("checkbox",name=new_name+" 선택")
@@ -57,6 +62,8 @@ def main():
                 page.get_by_role("link",name=new_name,exact=True).click()
                 expect(page.locator("#details")).to_contain_text("예약 배치 대상")
                 expect(page.locator("#details")).to_contain_text("수동 검증 지원")
+                expect(page.get_by_role("link",name="공식 인스타그램")).to_have_attribute("href","https://www.instagram.com/race_official")
+                expect(profile).to_have_value("https://www.instagram.com/race_official")
                 new_pick.check()
                 page.locator("#refresh").click()
                 expect(page.locator("#observations")).to_contain_text("기존값 없음")
@@ -107,6 +114,9 @@ def main():
                     for name in SOURCES:
                         page.get_by_role("link",name=name,exact=True).click()
                         expect(page.locator("#details h2")).to_have_text(name)
+                        if name == "고양특례시하프마라톤":
+                            expect(page.locator("#details")).to_contain_text("지난 대회 · 새 회차 미확인")
+                            expect(page.locator("#details")).to_contain_text("2026")
                         if name!=new_name:
                             expect(page.locator("#details table").first).to_be_visible()
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

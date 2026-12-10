@@ -363,7 +363,8 @@
           bars.push([t.name+" · "+course,r.capacity?.value]);mine=true;
         }
         const source=t.production.edition===t.confirmed.edition?t.production.confirmed?.find(x=>x.course===course):null;
-        const windows=source?.registration_dates?.length?source.registration_dates:[{start:r.start?.value,close:r.close?.value}];
+        // 261208TT001U_FIX02: 명시적으로 수동 저장한 날짜형 기간도 접수 현황에 반영한다.
+        const windows=r.registration_dates?.value || (source?.registration_dates?.length?source.registration_dates:[{start:r.start?.value,close:r.close?.value}]);
         for(const p of windows){
           const start=day(p.start),end=day(p.close);
           if(p.issue||!start||!end||end<start){uncertain.add(t);continue;}
@@ -378,7 +379,7 @@
           if(start<=today()&&today()<=end&&(!p.start.includes("T")||Date.parse(p.start)<=now)&&(!p.close.includes("T")||now<=Date.parse(p.close)))open=true;
         }
       }
-      if(open)current.append(link(t.name,t.guide));
+      if(open && !t.past)current.append(link(t.name,t.guide));
       if(mine&&t.applied)applied.append(link(t.name,t.guide));
     }
     for(const box of [current,applied])if(!box.childElementCount)box.append(el("p","해당 대회 없음"));

@@ -254,7 +254,7 @@ def public_snapshot(name, live, read=read_public, *, fixture=FIXTURE):
                 product = sources.optional(plan.urls[0]).text
                 title = re.search(r"(\d{4}) 고양특례시\s*하프마라톤", product)
                 date = re.search(r"일정\s*(" + DATE + ")", product)
-                if not title or title[1] != "2026" or not date or not timestamp(date[1]) or timestamp(date[1])[:4] != title[1]:
+                if not title or not date or not timestamp(date[1]) or timestamp(date[1])[:4] != title[1]:
                     if exc:
                         raise exc
                 elif any(int(year) > int(title[1]) for year in re.findall(r"(\d{4}) 고양특례시\s*하프마라톤", announcement)):
@@ -263,7 +263,9 @@ def public_snapshot(name, live, read=read_public, *, fixture=FIXTURE):
                     rows = {c: {"race":timestamp(date[1])} for c in re.findall(r"(하프|10K|5K)\s*-\s*\d+", product)}
                     if not rows and exc:
                         raise exc
-                    edition, reason, value_url = int(title[1]), "공식 접수처 과거 회차·접수일 미공개", PRODUCT
+                    is_past = timestamp(date[1])[:10] < datetime.now(KST).date().isoformat()
+                    reason = "공식 접수처 과거 회차·접수일 미공개" if is_past else "공식 접수처 회차·접수일 미공개"
+                    edition, value_url = int(title[1]), PRODUCT
                     fill(edition, rows, scoped_fields(product, rows), PRODUCT, overrides)
         else:
             edition, rows, reason = snapshot(name, True, sources.get, plan.layout, overrides)
@@ -289,6 +291,9 @@ def public_snapshot(name, live, read=read_public, *, fixture=FIXTURE):
                           if k in ("fee", "start", "close")}
                 overrides = {}
                 fill(primary_edition, primary_rows, values, value_url, overrides)
+            elif plan.kind == "product" and edition and primary_edition > edition:
+                overrides = {}
+                reason = "종목별 접수 정보 확인 필요"
             else:
                 overrides = {}
                 reason = "근거 불일치: 기본 회차·일시·종목"
@@ -338,7 +343,19 @@ def public_snapshot(name, live, read=read_public, *, fixture=FIXTURE):
 def generic_snapshot(name, pair, read):
     sources = Sources(read, pair)
     from .guide_table import EditionText, GuideTables, extract
-    pages = {url: GuideTables(sources.get(url)) for url in dict.fromkeys(pair)}
+    pages = {}
+    for url in dict.fromkeys(pair):
+        try:
+            pages[url] = GuideTables(sources.get(url))
+        except (OSError, HTTPException):
+            continue
+    if not pages:
+        raise next(iter(sources.errors.values()))
+    # 261208TT001U_FIX03: 명명된 요강 본문의 행사와 공개 정밀도를 먼저 확인한다.
+    from .official_event import extract as extract_event
+    event = extract_event(name,sources,pair)
+    if event:
+        return event
     documents = [(url,page.text) for url,page in pages.items()]
     marker = r"(?:제\s*(\d+)\s*회\s*|(?<!\d)(\d{4})\s*)" + re.escape(name) + r"(?=$|[\s.,:;!?()\[\]·])"
     # 261207TT001U_FIX01: 회차 검증에는 출처별 제목·본문 구간을 사용해 인접 메타데이터 결합을 막는다.

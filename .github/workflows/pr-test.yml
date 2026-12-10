@@ -15,4 +15,6 @@ jobs:
         with:
           python-version: '3.12.8'
       - run: python -m pip install -r requirements.txt
+      - run: python -m pip install playwright==1.65.3
+      - run: python -m playwright install --with-deps chromium webkit
       - run: pytest -q

@@ -1,6 +1,11 @@
 """Run the private race manager on loopback."""
 import re
 import argparse
+import logging
+import os
+from threading import Thread
+from datetime import datetime
+from .cherry_source import KST
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from time import monotonic
@@ -8,6 +13,7 @@ from time import monotonic
 from .observability import WebMetrics
 from pathlib import Path
 
+from .edition_state import past_day
 from .race_batch_view import snapshot
 from .race_manual import Manual, public_snapshot
 from .race_review import apply_history, decide
@@ -19,7 +25,21 @@ from .race_manager import Busy, Manager, SourceChange
 ASSETS = Path(__file__).with_name("race_ui")
 
 
-def handler(manager, batch_db=None, collector=public_snapshot, certificate_urls=()):
+def handler(manager, batch_db=None, collector=public_snapshot, certificate_urls=(), *, dispatch=None, fixture=False, local_only=False):
+    def collect_new(target, requested_at):
+        from .tritrack import main as collect
+        test = os.getenv("TRITRACK_TEST_BATCH_DB") == str(batch_db.resolve())
+        channel = os.getenv("TRITRACK_APPROVED_TEST_CHANNEL" if test else "TRITRACK_APPROVED_PRODUCTION_CHANNEL")
+        args = ["--production-db", str(batch_db), "--registry-db", str(manager.path), "--live"]
+        if channel and not fixture and not local_only:
+            args.extend(["--send-slack", channel])
+        if test:
+            args.append("--test-collection")
+        try:
+            collect(args, collector=collector, only=target, requested_at=requested_at, fixture=fixture)
+        except (Exception, SystemExit):
+            logging.exception("신규 대회 %s 수집 실행 실패", target)
+
     manual = Manual(manager, batch_db, collector)
     records = Records(manager)
     metrics = WebMetrics()
@@ -96,6 +116,22 @@ def handler(manager, batch_db=None, collector=public_snapshot, certificate_urls=
                 for target in targets:
                     target["production"] = results[target["id"]]
                     apply_history(target)
+                    # 261208TT001U_FIX03: 신청 체크에는 내부 키를 쓰고 화면에는 공식 표기만 노출한다.
+                    key = target["confirmed"]["edition"]
+                    display = key
+                    if key == target["production"].get("edition"):
+                        for course in target["production"].get("confirmed",[]):
+                            if course.get("core_guide"):
+                                display = course["display_edition"]
+                                break
+                    for h in target["history"]:
+                        if h.get("edition")==key and "display_edition" in h:
+                            if display==key or (not display and h["display_edition"]):
+                                display=h["display_edition"]
+                            break
+                    target["confirmed"]["display_edition"] = display
+                    target["past"] = past_day([r.get("race", {}).get("value") or r.get("event_end", {}).get("value") or r.get("event_start", {}).get("value")
+                                               for r in target["confirmed"]["rows"].values()])
                     target['applied'] = (target['id'], target['confirmed']['edition'], target['guide'], target['notice']) in applications
                 if self.path == "/api/dashboard-targets":
                     add_capacities(batch_db, targets)
@@ -143,7 +179,10 @@ def handler(manager, batch_db=None, collector=public_snapshot, certificate_urls=
                 elif self.path in ("/api/record-update", "/api/record-delete"):
                     result = records.change(data, delete=self.path == "/api/record-delete")
                 elif self.path == "/api/targets":
-                    result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"), data.get("confirmation"), data.get("sport"))
+                    requested_at = datetime.now(KST).isoformat()
+                    result = manager.save(data["name"], data["guide"], data["notice"], data["active"], data.get("id"), data.get("confirmation"), data.get("sport"), data.get("instagram"))
+                    if data.get("id") is None and (dispatch or batch_db):
+                        Thread(target=dispatch or collect_new, args=(result, requested_at), daemon=True).start()
                 elif self.path == "/api/review":
                     result = decide(manager,batch_db,data)
                 elif self.path == "/api/delete":
@@ -176,9 +215,10 @@ def main():
     parser.add_argument("--db", type=Path, default=Path.home()/".tritrack-web"/"development.sqlite")
     parser.add_argument("--fixture", type=Path, help="외부 요청 없는 fixture 모드 · 경주 HTML 디렉터리")
     parser.add_argument("--port", type=int, default=8040)
-    parser.add_argument("--batch-db", type=Path, help="운영 실수집 SQLite (읽기 전용)")
+    parser.add_argument("--batch-db", type=Path, help="등록 즉시 수집과 예약 배치가 공유하는 실수집 SQLite")
     parser.add_argument("--certificate-url", action="append", default=[], help="공개 조회가 허용된 공식 기록표 HTTPS URL (반복 가능)")
     args = parser.parse_args()
+    configured_batch = bool(args.batch_db)
     if args.batch_db and (args.batch_db.resolve() == args.db.resolve() or
                           (args.db.exists() and args.batch_db.exists() and args.db.samefile(args.batch_db))):
         parser.error("웹 등록 DB와 배치 DB는 별도 경로를 지정하세요.")
@@ -188,7 +228,17 @@ def main():
     if args.fixture is not None:
         def collector(name, live):
             return public_snapshot(name, False, fixture=args.fixture)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler(Manager(args.db), args.batch_db, collector, args.certificate_url)) as server:
+    manager = Manager(args.db)
+    if not args.batch_db:
+        # Standalone web runs own their local collection data. Never open a guessed operating DB.
+        import sqlite3
+        from contextlib import closing
+        from .tritrack import setup
+        args.batch_db = args.db.with_name(args.db.name + ".collection.sqlite")
+        with closing(sqlite3.connect(args.batch_db)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                setup(db,"production",[])
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler(manager, args.batch_db, collector, args.certificate_url, fixture=args.fixture is not None, local_only=not configured_batch)) as server:
         print(f"http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
 
