@@ -66,6 +66,14 @@
   function detail(r) {
     const grid=el("div"), side=el("div"); grid.className="record-grid record-detail";
     const frame=el("div");frame.className="detail-certificate";frame.append(certificate(r));
+    // 261212TT001U_FIX01 같은 기록의 기본 템플릿으로 PC 업로드 기록증의 표시 한계를 정한다.
+    if (r.certificate) {
+      const sizingTemplate = certificate({...r, certificate:null});
+      sizingTemplate.classList.add("certificate-size-reference");
+      sizingTemplate.inert = true;
+      sizingTemplate.setAttribute("aria-hidden", "true");
+      frame.append(sizingTemplate);
+    }
     grid.append(frame,side);
     if(r.photos.length) {
       const box=section("대회 사진"), hero=el("img"); box.classList.add("detail-photos");hero.src=r.photos[0];hero.alt="대회 사진 1";hero.className="record-hero";box.append(hero);
