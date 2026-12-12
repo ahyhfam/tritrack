@@ -86,20 +86,37 @@ def guide(name, html):
     i, m = titles[-1]
     lines = lines[i + 1 :]
     fields = {}
-    labels = "변경 전 대회일|행사코드|대회일시|대회일자|대회일|접수기간|참가신청기간|접수시작|접수마감|참가종목|참가부문|집결시간|대회장소|집결장소|주소"
+    labels = "변경 전 대회일|행사코드|대회일시|대회일자|대회일|접수기간|참가신청기간|접수시작|접수마감|대회코스|코스|대회종목|참가비|참가종목|참가부문|집결시간|대회장소|집결장소|주소"
+    reading_fees = False
     for idx, line in enumerate(lines):
         if (
-            re.match(r"^(?:대회명\s*[:：]|제\s*\d+\s*회\s+)", line)
+            re.match(r"^(?:대회명(?=\s|[:：]|$)|제\s*\d+\s*회)", line)
             or re.search(r"copyright|이전 회차|지난 대회|개인정보처리", line, re.I)
             or (name in line and not title.fullmatch(line))
         ):
             break
+        # Some official guides add spaces between the characters of a field heading.
+        compact = re.sub(r"\s+", "", line.rstrip(":： "))
+        if compact in {"대회종목", "대회코스", "참가비", "대회일시"}:
+            line = compact
         match = re.match(r"^(" + labels + r")\s*[:：]?\s*(.*)$", line)
+        if reading_fees and not match and any(fee_clauses(line)):
+            fields["참가비"].append(line)
+            continue
+        reading_fees = False
         if match:
             key, value = match.groups()
-            fields.setdefault(key, []).append(
-                value or (lines[idx + 1] if idx + 1 < len(lines) else "")
-            )
+            if key == "참가비":
+                reading_fees = True
+                fields.setdefault(key, [])
+                if value:
+                    fields[key].append(value)
+                continue
+            if not value and idx + 1 < len(lines):
+                following = lines[idx + 1]
+                if not re.match(r"^(?:" + labels + r")\s*[:：]?(?:\s|$)", following):
+                    value = following
+            fields.setdefault(key, []).append(value)
     if not any(k.startswith("대회일") for k in fields) and not (
         (m[1] or m[2] or fields.get("행사코드"))
         and "<table" not in html.lower()
@@ -107,6 +124,39 @@ def guide(name, html):
     ):
         return None
     return (int(m[1]) if m[1] else None, m[2] or "", fields)
+
+
+def course_list(values):
+    courses = []
+    for value in values:
+        labels = [item.strip() for item in re.split(r"[,·/]", value)]
+        if all(re.fullmatch(r"[가-힣a-zA-Z0-9. ]{1,32}", item)
+               and item not in {"미정", "미공개", "확인 필요", "준비중", "안내 예정", "추후 공지"}
+               for item in labels):
+            courses.extend(labels)
+    return list(dict.fromkeys(courses))
+
+
+def fee_clauses(value):
+    # A clause must name its courses and price inside the official fee field.
+    return re.finditer(
+        r"(?:^|[,;/|\n]\s*)"
+        r"([가-힣a-zA-Z0-9. ]+(?:\s*[,·]\s*[가-힣a-zA-Z0-9. ]+)*)"
+        r"\s*[-:：]\s*(무료|(?:\d{1,3}(?:,\d{3})+|\d+)\s*원)(?=$|\s*[,;/|\n])", value)
+
+
+def collect_course_prices(values, courses):
+    """Keep all equally specific prices so callers can report conflicting evidence."""
+    prices = {}
+    for value in values:
+        for match in fee_clauses(value):
+            names = {name.casefold() for name in course_list([match[1]])}
+            price = 0 if match[2] == "무료" else int(match[2].rstrip("원 ").replace(",", ""))
+            for course in courses:
+                if course.casefold() in names:
+                    evidence = prices.setdefault(course, {"individual": set(), "group": set()})
+                    evidence["individual" if len(names) == 1 else "group"].add(price)
+    return prices
 
 
 # 261208TT001U_FIX03: 대회일·공통 신청 시작·마감을 독립적으로 비교하고 공개된 정밀도를 보존한다.
@@ -122,13 +172,32 @@ def extract(name, sources, pair):
     if len(code) == 1 and re.fullmatch(r"[가-힣A-Za-z0-9_-]{1,64}", code[0]):
         series += "#" + code[0]
     observations = {k: [] for k in ("event_start", "start", "close")}
-    courses = []
+    # A course heading may contain a map link, route prose, or another heading.
+    # Only explicit race categories from this field can displace 대회종목.
+    courses = [course for course in course_list(primary.get("대회코스", []) + primary.get("코스", []))
+               if re.fullmatch(r"(?:하프|풀|단축|건강)(?:코스|마라톤|달리기)?|(?:half|full)|\d+(?:\.\d+)?\s*k(?:m)?(?:\s*코스)?", course, re.I)]
+    if not courses:
+        courses = course_list(primary.get("참가종목", []) + primary.get("참가부문", []))
+    course_url = url
+    if not courses:
+        courses = course_list(primary.get("대회종목", []))
+    if not courses and label:
+        for source, other, scope, fields in found[1:]:
+            if other == label and scope == series.split("#")[0] and fields.get("행사코드", code) == code:
+                courses = course_list(fields.get("대회종목", []))
+                if courses:
+                    course_url = source
+                    break
+    fees = {course: {} for course in courses}
     for source, other, scope, fields in found:
         if (
             series.split("#")[0] != scope
             or (code and fields.get("행사코드", code) != code)
         ) or (label and other and label != other):
             continue
+        if source == url or (label and label == other):
+            for course, prices in collect_course_prices(fields.get("참가비", []), courses).items():
+                fees[course][source] = prices
         for field, values in fields.items():
             for value in values:
                 dates = days(value)
@@ -136,13 +205,8 @@ def extract(name, sources, pair):
                     observations["event_start"].append(
                         (dates[0] if len(dates) == 1 else None, source)
                     )
-                elif field in ("참가종목", "참가부문"):
-                    if source == url:
-                        courses.extend(
-                            c.strip()
-                            for c in re.split(r"[,·/]", value)
-                            if re.fullmatch(r"[가-힣a-zA-Z0-9 ]{1,32}", c.strip())
-                        )
+                elif field in ("참가종목", "대회종목", "대회코스", "코스", "참가부문", "참가비"):
+                    continue
                 elif field in ("접수시작", "접수마감"):
                     observations["start" if field == "접수시작" else "close"].append(
                         (
@@ -215,13 +279,24 @@ def extract(name, sources, pair):
             if k in ("event_start", "display_edition", "event_series", "core_guide")
         }
         rows[course]["evidence"] = {
-            "event_start": common["evidence"]["event_start"],
-            "course": dict(url=url, at=sources.results[url]["at"]),
+            **({"event_start": common["evidence"]["event_start"]} if "event_start" in common["evidence"] else {}),
+            "course": dict(url=course_url, at=sources.results[course_url]["at"]),
         }
+        items = [(price, source) for source, evidence in fees[course].items()
+                 for price in (evidence["individual"] or evidence["group"])]
+        if items:
+            prices = {price for price, _ in items}
+            if len(prices) == 1:
+                rows[course]["fee"] = items[0][0]
+                origin = items[0][1]
+                rows[course]["evidence"]["fee"] = dict(url=origin, at=sources.results[origin]["at"])
+            else:
+                rows[course]["field_status"] = {"fee": "근거 불일치"}
+                rows[course]["conflict_sources"] = {"fee": [dict(value=v, url=u) for v, u in items]}
     return (
         label,
         rows,
-        " · ".join(dict.fromkeys(common["field_status"].values())),
+        " · ".join(dict.fromkeys(v for row in rows.values() for v in row.get("field_status", {}).values())),
         list(sources.results.values()),
     )
 

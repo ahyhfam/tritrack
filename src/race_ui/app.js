@@ -32,7 +32,7 @@ function link(text,url) {
   const a=el("a",text); a.href=url; a.target="_blank"; a.rel="noopener noreferrer"; return a;
 }
 async function api(path, body) {
-  const res = await fetch(path, body === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const res = await fetch(path, body === undefined ? {cache:"no-store"} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const data=await res.json(); if(!res.ok && !data.change) throw Error(data.error || "요청 실패"); return data;
 }
 let selectedSport = "";
@@ -330,7 +330,19 @@ function details(t) {
   }
   batchDetails(results,t.production);
 }
-async function reload() { targets=await api("/api/targets"); render(); }
+let targetRequest=0;
+async function reload() {
+  const request=++targetRequest;
+  try {
+    const fresh=await api("/api/targets");
+    if(request!==targetRequest)return;
+    if($("message").textContent.startsWith("재조회 실패 · "))$("message").textContent="";
+    targets=fresh;
+    render();
+  } catch(error) {
+    if(request===targetRequest)throw error;
+  }
+}
 $("remove").onclick=async ()=>{
   if(!current || busy || !window.confirm("대회를 등록 목록에서 삭제할까요?")) return;
   try {
@@ -422,4 +434,18 @@ function tab() {
     else a.removeAttribute("aria-current");
   }
 }
-onhashchange=tab;tab();reload().catch(e=>{$("message").textContent=e.message;});
+function enterTab(){
+  tab();
+  if($("manage").hidden){targetRequest++;return;}
+  reload().catch(e=>{$("message").textContent="재조회 실패 · "+e.message;});
+}
+document.addEventListener("click",event=>{
+  const a=event.target.closest('a[href^="#"]');
+  if(!a || a.hash!==location.hash || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)return;
+  if(!["#dashboard","#manage","#records"].includes(a.hash))return;
+  event.preventDefault();
+  window.dispatchEvent(new Event("menu-refresh"));
+});
+addEventListener("menu-refresh",enterTab);
+addEventListener("hashchange",enterTab);
+enterTab();

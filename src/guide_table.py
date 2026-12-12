@@ -4,6 +4,7 @@ import re
 from html.parser import HTMLParser
 
 from .cherry_source import DATE, timestamp
+from .official_event import collect_course_prices, course_list
 from .registration_dates import add_window, window
 from .tritrack_sources import GuidePage
 
@@ -199,6 +200,20 @@ def extract(name, page):
                     if course in rows and rows[course] != row:
                         return None, {}
                     rows[course] = row
+    if not rows:
+        for course in course_list([value for key, value in pairs if key == "대회종목"]):
+            rows[course] = {"race": race}
+    # Keep explicit per-course table prices ahead of a grouped price in a labelled cell.
+    for course, prices in collect_course_prices([v for k, v in pairs if k == "참가비"], rows).items():
+        row = rows[course]
+        if "fee" in row:
+            prices["individual"].add(row["fee"])
+        candidates = prices["individual"] or prices["group"]
+        if len(candidates) == 1:
+            row["fee"] = next(iter(candidates))
+        else:
+            row.pop("fee", None)
+            row.setdefault("field_status", {})["fee"] = "근거 불일치"
     # 261207TT001U_FIX02: 병합 셀이 지정한 행에만 차수를 상속하고 신청 대상과 결제 행을 분리한다.
     for table, original in zip(tables, page.tables):
         if not table or table[0] != ["구분", "기간", "내용"]:
