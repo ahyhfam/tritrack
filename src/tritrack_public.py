@@ -349,8 +349,6 @@ def generic_snapshot(name, pair, read):
             pages[url] = GuideTables(sources.get(url))
         except (OSError, HTTPException):
             continue
-    if not pages:
-        raise next(iter(sources.errors.values()))
     # 261208TT001U_FIX03: 명명된 요강 본문의 행사와 공개 정밀도를 먼저 확인한다.
     from .official_event import extract as extract_event
     event = extract_event(name,sources,pair)
@@ -373,7 +371,11 @@ def generic_snapshot(name, pair, read):
             candidates.append((url, edition, rows))
     checks = list(sources.results.values())
     if not candidates:
-        return None, {}, "회차 확인 필요", checks
+        if sources.errors:
+            failure = next(iter(sources.errors.values()))
+            failure.source_results = checks
+            raise failure
+        return None, {}, "추출 실패: 회차 확인 필요", checks
     primary, edition, rows = candidates[0]
     if (any(any(other > edition for other in numbers) for numbers in editions)
             or any(other != edition or {c:r["race"] for c,r in fields.items()} !=

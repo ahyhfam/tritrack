@@ -1,6 +1,6 @@
 """Private records for the loopback web application."""
 import base64
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date
 from io import BytesIO
 import json
@@ -111,6 +111,18 @@ class Records:
 
         return db
 
+    @contextmanager
+    def reader(self):
+        path = self.manager.path.with_name(self.manager.path.name + ".records.sqlite")
+        if not path.exists():
+            yield None
+            return
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            if db.execute("PRAGMA application_id").fetchone()[0] != 0x54545243:
+                raise ValueError("개인 기록 전용 DB 경로를 확인하세요.")
+            yield db
+
     def ticket(self, data, key):
         raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
         return hmac.new(self.secret, key.encode() + raw, hashlib.sha256).hexdigest()
@@ -121,7 +133,9 @@ class Records:
         return dict(record=record, key=key, ticket=self.ticket(data, key))
 
     def applied(self):
-        with closing(self.connect()) as db:
+        with self.reader() as db:
+            if db is None:
+                return set()
             return set(map(tuple, db.execute("SELECT target,edition,guide,notice FROM personal_application")))
 
     def application(self, data):
@@ -199,16 +213,23 @@ class Records:
         return key
 
     def list(self):
-        with closing(self.connect()) as db:
-            rows = db.execute("""SELECT r.id,r.payload,count(p.position), c.record FROM personal_record r
-                LEFT JOIN personal_certificate c ON c.record=r.id
+        with self.reader() as db:
+            if db is None:
+                return []
+            has_cert = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_certificate'").fetchone()
+            certificate = "EXISTS(SELECT 1 FROM personal_certificate c WHERE c.record=r.id)" if has_cert else "0"
+            rows = db.execute(f"""SELECT r.id,r.payload,count(p.position), {certificate} FROM personal_record r
                 LEFT JOIN personal_photo p ON p.record=r.id GROUP BY r.id ORDER BY json_extract(r.payload,'$.date') DESC,r.rowid DESC""")
             return [dict({"revision": 0, **json.loads(payload)}, id=key, certificate=f"/record-certificate/{key}" if cert else None, photos=[f"/record-photo/{key}/{i}" for i in range(count)]) for key,payload,count,cert in rows]
 
     def certificate(self, key):
-        with closing(self.connect()) as db:
+        with self.reader() as db:
+            if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE name='personal_certificate'").fetchone():
+                return None
             return db.execute("SELECT data FROM personal_certificate WHERE record=?", (key,)).fetchone()
 
     def photo(self, key, position):
-        with closing(self.connect()) as db:
+        with self.reader() as db:
+            if db is None:
+                return None
             return db.execute("SELECT data FROM personal_photo WHERE record=? AND position=?", (key,position)).fetchone()

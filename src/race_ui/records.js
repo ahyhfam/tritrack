@@ -64,10 +64,11 @@
     return panel;
   }
   function detail(r) {
-    const grid=el("div"), side=el("div"); grid.className="record-grid";
-    grid.append(certificate(r),side);
+    const grid=el("div"), side=el("div"); grid.className="record-grid record-detail";
+    const frame=el("div");frame.className="detail-certificate";frame.append(certificate(r));
+    grid.append(frame,side);
     if(r.photos.length) {
-      const box=section("대회 사진"), hero=el("img"); hero.src=r.photos[0];hero.alt="대회 사진 1";hero.className="record-hero";box.append(hero);
+      const box=section("대회 사진"), hero=el("img"); box.classList.add("detail-photos");hero.src=r.photos[0];hero.alt="대회 사진 1";hero.className="record-hero";box.append(hero);
       if(r.photos.length>1)r.photos.forEach((src,i)=>{const b=button("사진 "+(i+1),()=>{hero.src=src;hero.alt=b.ariaLabel;});b.ariaLabel="사진 "+(i+1);const img=el("img");img.src=src;img.alt="";b.replaceChildren(img);b.className="thumb";box.append(b);});
       side.append(box);
     }
@@ -390,10 +391,16 @@
     gear.append(el("p","준비 중"));const cards=el("div");cards.className="record-cards recent-track";cards.append(...records.map(card));recent.append(records.length?cards:el("p","등록된 기록이 없습니다."));
     const pair=el("div");pair.className="record-grid";pair.append(capacity,states);root.append(calendar,pair,gear,recent);
   }
+  const savedViews=new Map();
+  let visibleRoute;
   async function renderPage(){
     const token=++generation,route=location.hash;
-    if(!(route.startsWith("#record")||["#dashboard","#reviews"].includes(route)))return;
-    root.replaceChildren();
+    if(!(route.startsWith("#record")||["#dashboard","#reviews"].includes(route))){visibleRoute=null;return;}
+    if(route!==visibleRoute){
+      root.replaceChildren(...(savedViews.get(route)||[]));
+      visibleRoute=route;
+    }
+    root.querySelector(".refresh-error")?.remove();
     try{
       // 261207TT002C_FIX01: 시안 C의 아이콘을 등록 제목에만 표시한다.
       if(route==="#record-new"){
@@ -401,8 +408,10 @@
         const icon=Object.assign(el("img"),{src:"/approved-002c/icon-record-entry.png",alt:""});
         heading.prepend(icon);root.append(heading,editor());return;
       }
-      const [records,all]=await Promise.all([api("/api/records"),api("/api/dashboard-targets")]);if(token!==generation)return;
-      if(route==="#dashboard"){dashboard(all,records);return;}
+      const [records,all]=await Promise.all([api("/api/records"),route==="#dashboard"?api("/api/dashboard-targets"):null]);
+      if(token!==generation || route!==location.hash)return;
+      root.replaceChildren();
+      if(route==="#dashboard"){dashboard(all,records);savedViews.set(route,[...root.children]);return;}
       const heading=el("h1","대회 기록");root.append(heading);
       if(route.startsWith("#record/")||route.startsWith("#record-edit/")){
         const r=records.find(x=>x.id===route.split("/")[1]);
@@ -428,7 +437,12 @@
       const listLink=localLink("목록","#records");listLink.setAttribute("aria-current","page");
       actions.append(localLink("＋ 기록 등록","#record-new"),listLink);
       const list=el("div");list.className="record-cards";list.append(...records.map(card));root.append(records.length?list:el("p","등록된 기록이 없습니다."));
-    }catch(err){if(token===generation)root.textContent=err.message;}
+      savedViews.set(route,[...root.children]);
+    }catch(err){
+      if(token!==generation || route!==location.hash)return;
+      const error=el("p","재조회 실패 · "+err.message);
+      error.className="refresh-error";error.setAttribute("role","alert");root.prepend(error);
+    }
   }
-  addEventListener("hashchange",renderPage);renderPage();
+  addEventListener("menu-refresh",renderPage);addEventListener("hashchange",renderPage);renderPage();
 })();
