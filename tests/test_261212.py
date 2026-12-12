@@ -149,9 +149,9 @@ def test_existing_records_and_navigation(tmp_path, monkeypatch, width):
                 box(e.nextElementSibling).top-box(e).bottom, document.documentElement.scrollWidth<=innerWidth, cert.height/baseline.height];
             }""")
             assert (
-                abs(geometry[0] - 0.7) < 0.01 and geometry[1] >= 16 and geometry[3]
+                abs(geometry[0] - (0.7 if width > 700 else 1)) < 0.01 and geometry[1] >= 16 and geometry[3]
             ), geometry
-            if kind != "uploaded" or width <= 700:
+            if kind != "uploaded" and width > 700:
                 assert abs(geometry[4] - 0.7) < 0.015, geometry
             assert geometry[2] == (18 if width > 700 else 0)
             for index in range(2 if kind == "template" else 1):

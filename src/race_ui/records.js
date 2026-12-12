@@ -76,7 +76,8 @@
     }
     grid.append(frame,side);
     if(r.photos.length) {
-      const box=section("대회 사진"), hero=el("img"); box.classList.add("detail-photos");hero.src=r.photos[0];hero.alt="대회 사진 1";hero.className="record-hero";box.append(hero);
+      const box=section("대회 사진"), hero=el("img"); box.classList.add("detail-photos");hero.src=r.photos[0];hero.alt="대회 사진 1";hero.className="record-hero";
+      const photoFrame=el("div");photoFrame.className="detail-photo-frame";photoFrame.append(hero);box.append(photoFrame);
       if(r.photos.length>1)r.photos.forEach((src,i)=>{const b=button("사진 "+(i+1),()=>{hero.src=src;hero.alt=b.ariaLabel;});b.ariaLabel="사진 "+(i+1);const img=el("img");img.src=src;img.alt="";b.replaceChildren(img);b.className="thumb";box.append(b);});
       side.append(box);
     }

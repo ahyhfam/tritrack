@@ -106,14 +106,16 @@
 }
 
 .record-detail{margin-top:16px}
-.detail-certificate{width:70%;justify-self:center}
+.detail-certificate{width:100%;justify-self:center}
 .detail-certificate>*{zoom:.7;box-sizing:border-box}
 .record-detail .detail-photos{padding-inline:8px}
-.record-detail .record-hero{display:block;width:100%;height:auto;max-height:none;image-orientation:from-image}
+/* 261212TT001U_FIX02 상세 사진은 원본 비율로 가운데 맞추고 PC에서만 기본 기록증 높이 수준으로 제한한다. */
+.record-detail .record-hero{display:block;width:auto;max-width:100%;height:auto;max-height:none;margin-inline:auto;image-orientation:from-image}
 .record-detail .thumb img{object-fit:contain}
 @media(min-width:701px){
   .record-detail{grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr)}
-  .detail-certificate{width:100%}
+  .detail-photo-frame{height:20rem;display:grid;place-items:center;grid-template:minmax(0,1fr)/minmax(0,1fr)}
+  .detail-photo-frame .record-hero{max-height:100%}
   .record-detail-actions{margin-top:18px}
 }
 
@@ -129,4 +131,12 @@
   .detail-certificate>.uploaded-certificate img{
     zoom:calc(1 / .7);width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;
   }
+}
+
+@media(max-width:700px){
+  /* 261212TT001U_FIX02 모바일 업로드 기록증은 사진 카드의 바깥 경계에 맞추고 원본보다 확대하지 않는다. */
+  .detail-certificate>.uploaded-certificate{
+    zoom:1;padding:8px;border:1px solid #e1d8e2;border-radius:10px;background:#fffdff;
+  }
+  .detail-certificate>.uploaded-certificate img{width:auto;max-width:100%;height:auto;margin-inline:auto}
 }

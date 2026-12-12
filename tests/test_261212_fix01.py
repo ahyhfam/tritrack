@@ -60,8 +60,11 @@ def test_upload_fits_detail_template(tmp_path, monkeypatch, width):
                 assert (iw, ih) == pytest.approx((size[0]*scale, size[1]*scale), abs=1)
                 assert (ix+iw/2, iy+ih/2) == pytest.approx((x+w/2, y+h/2), abs=1)
             else:
-                assert geometry["image"] == pytest.approx(geometry["box"], abs=.1)
-                assert geometry["image"][2] == pytest.approx(reference["box"][2], abs=.1)
+                x, _, w, _ = geometry["box"]
+                ix, _, iw, ih = geometry["image"]
+                assert w == pytest.approx(reference["box"][2], abs=.1)
+                assert x < ix and ix+iw < x+w
+                assert iw <= size[0] and iw/ih == pytest.approx(size[0]/size[1], abs=.01)
             if output := os.getenv("TT_FIX01_CAPTURE"):
                 print(width, kind, geometry)
                 grid.screenshot(animations="disabled", path=Path(output) / f"{width}-{kind}.png")
