@@ -73,6 +73,29 @@
       sizingTemplate.inert = true;
       sizingTemplate.setAttribute("aria-hidden", "true");
       frame.append(sizingTemplate);
+      // 261212TT001U_FIX03 카드 높이와 독립적으로 같은 기록의 FIX02 템플릿 높이에서 확대 한도를 구한다.
+      const originalLink = frame.querySelector(".uploaded-certificate a");
+      const observer = new ResizeObserver(() => {
+        const height = sizingTemplate.getBoundingClientRect().height;
+        if (!height) return;
+        let limit = height * 1.3;
+        // 사진 없이 짧은 메모만 있으면 양쪽의 자연 높이를 유지한다.
+        if (r.photos.length && side.firstElementChild) {
+          const top = side.firstElementChild.getBoundingClientRect().top;
+          const bottom = side.lastElementChild.getBoundingClientRect().bottom;
+          const style = getComputedStyle(frame);
+          const upload = frame.firstElementChild;
+          const available = bottom - top - ["paddingTop","paddingBottom","borderTopWidth","borderBottomWidth"]
+            .reduce((sum, key) => sum + parseFloat(style[key]), 0);
+          const inner = getComputedStyle(upload);
+          const linkHeight = originalLink ? originalLink.getBoundingClientRect().height + parseFloat(inner.rowGap) : 0;
+          limit = Math.min(limit, available - parseFloat(inner.marginTop) - parseFloat(inner.marginBottom) - linkHeight);
+        }
+        frame.style.setProperty("--upload-limit", Math.max(0, limit) + "px");
+      });
+      observer.observe(sizingTemplate);
+      observer.observe(side);
+      if (originalLink) observer.observe(originalLink);
     }
     grid.append(frame,side);
     if(r.photos.length) {

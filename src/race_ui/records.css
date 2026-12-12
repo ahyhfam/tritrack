@@ -121,15 +121,21 @@
 
 .certificate-size-reference{display:none}
 @media(min-width:701px){
-  /* 261212TT001U_FIX01 기본 템플릿의 실측 영역에 업로드 원본을 확대 없이 중앙 정렬한다. */
-  .detail-certificate:has(.certificate-size-reference){display:grid}
-  .detail-certificate>.certificate-size-reference{display:block;visibility:hidden;grid-area:1/1}
+  /* 261212TT001U_FIX03 오른쪽 패널과 경계를 맞추고 내부 기록증 크기는 카드 높이에서 분리한다. */
+  .record-detail>.detail-certificate{
+    position:relative;align-self:stretch;width:calc(100% + 14px);box-sizing:border-box;
+    margin-block:12px;padding:8px 6px;border:1px solid #e1d8e2;border-radius:10px;background:#fffdff;
+    display:flow-root;overflow:clip;
+  }
+  #personal .detail-certificate>.certificate-size-reference{
+    display:block;visibility:hidden;position:absolute;inset-inline:0;margin-inline:0;
+    width:calc(100% - 12px / .7);left:50%;transform:translateX(-50%);
+  }
   .detail-certificate>.uploaded-certificate{
-    grid-area:1/1;contain:size;min-width:0;min-height:0;margin-block:12px;
-    display:grid;grid-template-rows:minmax(0,1fr) auto;justify-items:center;align-items:center;
+    zoom:1;display:grid;justify-items:center;align-content:start;gap:4px;margin-block:8px;
   }
   .detail-certificate>.uploaded-certificate img{
-    zoom:calc(1 / .7);width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;
+    width:auto;height:auto;max-width:100%;max-height:var(--upload-limit,20rem);object-fit:contain;
   }
 }
 
