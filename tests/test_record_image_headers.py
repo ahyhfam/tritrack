@@ -9,6 +9,7 @@ from threading import Thread
 from PIL import Image
 import pytest
 
+from tests.record_calendar_helper import choose_date
 from src.race_manager import Manager
 from src.race_web import handler
 
@@ -61,7 +62,7 @@ def test_actual_attachment_payload(tmp_path, monkeypatch, engine, width):
                     assert date.bounding_box()[dimension] == name.bounding_box()[dimension]
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             assert date.get_attribute("type")=="date"
-            date.fill("2026-12-06")
+            choose_date(page, "2026-12-06")
             name.fill("합성 대회")
             inputs.locator("input[name=course]").fill("10K")
             inputs.locator("input[name=net]").fill("00:52:10")

@@ -63,7 +63,7 @@
     }
     return panel;
   }
-  function detail(r) {
+  function detail(r, {editPreview = false} = {}) {
     const grid=el("div"), side=el("div"); grid.className="record-grid record-detail";
     const frame=el("div");frame.className="detail-certificate";frame.append(certificate(r));
     // 261212TT001U_FIX01 같은 기록의 기본 템플릿으로 PC 업로드 기록증의 표시 한계를 정한다.
@@ -80,7 +80,7 @@
         if (!height) return;
         let limit = height * 1.3;
         // 사진 없이 짧은 메모만 있으면 양쪽의 자연 높이를 유지한다.
-        if (r.photos.length && side.firstElementChild) {
+        if (side.firstElementChild) {
           const top = side.firstElementChild.getBoundingClientRect().top;
           const bottom = side.lastElementChild.getBoundingClientRect().bottom;
           const style = getComputedStyle(frame);
@@ -89,7 +89,13 @@
             .reduce((sum, key) => sum + parseFloat(style[key]), 0);
           const inner = getComputedStyle(upload);
           const linkHeight = originalLink ? originalLink.getBoundingClientRect().height + parseFloat(inner.rowGap) : 0;
-          limit = Math.min(limit, available - parseFloat(inner.marginTop) - parseFloat(inner.marginBottom) - linkHeight);
+          // 261212TT001U_FIX04 사진·메모 패널의 실제 안쪽 높이까지 큰 기록증을 표시한다.
+          const usable = available - parseFloat(inner.marginTop) - parseFloat(inner.marginBottom) - linkHeight;
+          if (editPreview) {
+            if (r.photos.length) limit = Math.min(limit, usable);
+          } else {
+            limit = r.photos.length ? usable : Math.max(limit, usable);
+          }
         }
         frame.style.setProperty("--upload-limit", Math.max(0, limit) + "px");
       });
@@ -106,6 +112,69 @@
     }
     if(r.memo)side.append(memoCard(r.memo));
     return grid;
+  }
+  // 261212TT001U_FIX04 PC 날짜 선택은 읽기 전용 버튼과 키보드 달력을 사용하고 네이티브 날짜 값을 공유한다.
+  function desktopCalendar(input, box) {
+    const trigger = button("", open), dialog = el("dialog"), days = el("div");
+    const heading = el("strong"), navigation = el("div");
+    const iso = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"),
+      String(date.getDate()).padStart(2,"0")].join("-");
+    let cursor;
+    trigger.className = "calendar-trigger";
+    trigger.setAttribute("aria-haspopup", "dialog");
+    const sync = () => {
+      trigger.textContent = input.value || "YYYY-MM-DD";
+      trigger.setAttribute("aria-label", "대회일 " + (input.value || "선택"));
+    };
+    function render() {
+      const year = cursor.getFullYear(), month = cursor.getMonth();
+      heading.textContent = year + "년 " + (month+1) + "월";
+      days.replaceChildren();
+      for (const weekday of "일월화수목금토") days.append(el("span", weekday));
+      const last = new Date(year, month+1, 0).getDate();
+      for (let n=1; n<=last; n++) {
+        const value = iso(new Date(year, month, n));
+        const day = button(String(n), () => {
+          input.value = value;
+          input.dispatchEvent(new Event("input", {bubbles:true}));
+          dialog.close();
+        });
+        day.setAttribute("aria-label", value);
+        day.setAttribute("aria-pressed", String(value === input.value));
+        if (n === 1) day.style.gridColumnStart = new Date(year, month, 1).getDay()+1;
+        day.tabIndex = n === cursor.getDate() ? 0 : -1;
+        days.append(day);
+      }
+    }
+    function open() {
+      cursor = new Date((input.value || today())+"T12:00:00");
+      render();
+      dialog.showModal();
+      days.querySelector("[tabindex='0']").focus();
+    }
+    function moveMonth(delta) {
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth()+delta, 1);
+      render();
+    }
+    days.onkeydown = event => {
+      const shift = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-7, ArrowDown:7}[event.key];
+      if (!shift) return;
+      event.preventDefault();
+      cursor.setDate(cursor.getDate()+shift);
+      render();
+      days.querySelector("[tabindex='0']").focus();
+    };
+    dialog.className = "record-calendar";
+    dialog.setAttribute("aria-label", "대회일 선택");
+    navigation.append(button("이전 해", () => moveMonth(-12)), button("이전 달", () => moveMonth(-1)), heading,
+      button("다음 달", () => moveMonth(1)), button("다음 해", () => moveMonth(12)));
+    dialog.append(navigation, days, button("닫기", () => dialog.close()));
+    dialog.onclose = () => trigger.focus();
+    box.append(trigger);
+    box.closest("form").append(dialog);
+    input.addEventListener("input", sync);
+    sync();
+    return trigger;
   }
   function editor(original=null) {
     const grid=el("div"),form=el("form"),preview=el("div"),status=el("p");
@@ -285,6 +354,10 @@
       for(const [key,input] of Object.entries(inputs))if(input.type!=="file")input.value=original[key] || "";
       memo.oninput();
     }
+    // 261212TT001U_FIX04: 마우스를 연결한 터치 기기에서도 기본 달력을 유지한다.
+    if (navigator.maxTouchPoints === 0) dateBox.classList.add("desktop-calendar-capable");
+    const dateTrigger = desktopCalendar(dateInput, dateBox);
+    if (!original) preview.className = "new-record-preview";
     const submit=el("button",original?"미리보기":"기록 등록");
     // 261207TT003U_FIX02: 등록·수정의 취소 링크는 동일한 보조 버튼을 사용한다.
     form.append(counter,submit,localLink("취소",original?"#record/"+original.id:"#records","record-action outline"),status);
@@ -305,7 +378,7 @@
 
     function fieldError(field,message){
       status.textContent=message;
-      field.focus();
+      (field === dateInput && dateTrigger.offsetWidth ? dateTrigger : field).focus();
     }
     // 261207TT002C_FIX06: 변경 전까지 검증된 본문과 티켓을 유지해 응답 유실 후에도 같은 키로 재시도한다.
     form.onsubmit=async e=>{
@@ -338,7 +411,7 @@
             submission={id:original.id,revision:original.revision,keepPhotos:[...keepPhotos],data};
             preview.replaceChildren(detail({...data,certificate:certificateUrl,photos:[
               ...keepPhotos.map(i=>original.photos[i]),...urls
-            ]}));
+            ]}, {editPreview:true}));
             status.textContent="미리보기를 확인하고 변경사항을 저장하세요.";
             return;
           }

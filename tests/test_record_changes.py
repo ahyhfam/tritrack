@@ -11,6 +11,7 @@ from threading import Thread
 from PIL import Image, ImageDraw, ImageFont
 import pytest
 
+from tests.record_calendar_helper import fill_record_field
 from src.race_manager import Manager
 from src.race_records import Records, RecordConflict
 from src.race_web import handler
@@ -88,7 +89,7 @@ def test_record_lifecycle(tmp_path, monkeypatch, width):
         page.set_viewport_size({"width":width, "height":900})
         register.click()
         for field, value in draft().items():
-            page.locator(f'#personal [name="{field}"]').fill(value)
+            fill_record_field(page, field, value)
         cert = fixture_image()
         output = BytesIO()
         Image.new("RGB", (1000, 800), "blue").save(output, "PNG", compress_level=0)

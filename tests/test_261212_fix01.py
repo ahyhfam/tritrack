@@ -44,6 +44,7 @@ def test_upload_fits_detail_template(tmp_path, monkeypatch, width):
                 const rect=n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
                 const cert=e.querySelector('.detail-certificate').firstElementChild;
                 return {box:rect(cert),image:rect(cert.querySelector('img')),
+                    frame:rect(cert.parentElement),link:cert.querySelector("a") ? rect(cert.querySelector("a")) : null,
                     photo:rect(e.querySelector('.record-hero')),action:rect(e.nextElementSibling),
                     overflow:document.documentElement.scrollWidth>innerWidth};
             }""")
@@ -56,7 +57,12 @@ def test_upload_fits_detail_template(tmp_path, monkeypatch, width):
                 assert geometry["action"] == reference["action"]
                 x, y, w, h = reference["box"]
                 ix, iy, iw, ih = geometry["image"]
-                scale = min(1, w / size[0], 1.3*h / size[1])
+                _, fy, _, fh = geometry["frame"]
+                bottom_space = iy - fy
+                if geometry["link"]:
+                    bottom_space += geometry["link"][3] + 4
+                available = fy + fh - bottom_space - iy
+                scale = min(1, w / size[0], available / size[1])
                 assert (iw, ih) == pytest.approx((size[0]*scale, size[1]*scale), abs=1)
                 assert ix+iw/2 == pytest.approx(x+w/2, abs=1)
             else:
