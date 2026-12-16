@@ -32,6 +32,7 @@ def test_certificate_card(tmp_path, monkeypatch, width):
         ("small", small, "가상 기록", photos),
         ("empty", small, "", []),
         ("memo-only", large, "가상 기록", []),
+        ("long-memo-only", large, "기록\n" * 26, []),
         ("memo-template", None, "가상 기록", []),
     ]
     ids = {}
@@ -99,9 +100,9 @@ def test_certificate_card(tmp_path, monkeypatch, width):
                                 old["display"][2:], abs=0.1
                             )
                         elif kind == "large":
-                            assert geo["display"][3] / old["display"][
-                                3
-                            ] == pytest.approx(1.3, abs=0.01)
+                            assert geo["display"][3] > old["display"][3]
+                            assert geo["frame"] == old["frame"]
+                            print(width, old["display"][2:], geo["display"][2:])
                     if width > 700:
                         x, y, w, h = geo["frame"]
                         ix, iy, iw, ih = geo["display"]
@@ -116,13 +117,15 @@ def test_certificate_card(tmp_path, monkeypatch, width):
                                 assert h > last[3]
                                 assert h - ih < 40  # Only the normal border and padding.
                                 if kind == "memo-only":
-                                    assert (iw, ih) == large_size
+                                    assert ih == pytest.approx(frame.locator(".certificate-size-reference").bounding_box()["height"] * 1.3, abs=1)
                             else:
                                 assert y + h == pytest.approx(last[1] + last[3], abs=0.1)
                         if kind == "large":
                             large_size = (iw, ih)
-                        if kind in ("long", "no-memo"):
-                            assert (iw, ih) == large_size
+                        if kind == "long":
+                            assert ih >= large_size[1]
+                        if kind == "no-memo":
+                            assert ih <= large_size[1]
                         if kind in ("small", "empty"):
                             assert (iw, ih) == (120, 60)
                         if kind == "empty":

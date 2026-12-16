@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw
 from playwright.sync_api import expect, sync_playwright
 
 from src.cherry_source import KST
+from tests.record_calendar_helper import fill_record_field
 from src.race_manager import Manager
 from src.race_web import handler
 from src.tritrack import setup
@@ -95,10 +96,10 @@ def run(directory, output):
             page.locator(f'#personal [name="{key}"]').fill(value)
         register.click()
         expect(status).to_contain_text("대회일")
-        expect(page.locator("#personal [name=date]")).to_be_focused()
+        expect(page.locator(".calendar-trigger")).to_be_focused()
         assert not tickets and not saves and count()==0
         for key,value in dict(name=name,date=month+"-21",course="5K",net="00:29:18",bib="TEST-01",memo="합성 메모입니다.\n두 번째 줄입니다.").items():
-            page.locator(f'#personal [name="{key}"]').fill(value)
+            fill_record_field(page, key, value)
         # 261207TT002C_FIX04: 동일한 영역에서 업로드·교체·제거와 기본 기록 복귀를 확인한다.
         cert_input=page.locator("input[name=certificate]")
         cert_img=page.locator(".uploaded-certificate img")
@@ -180,7 +181,7 @@ def run(directory, output):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=str(output/"registration-form-375.png"),full_page=True)
         for key,value in dict(name="합성 기록표",date=month+"-21",course="5K",net="00:25:01",bib="T001").items():
-            page.locator(f'#personal [name="{key}"]').fill(value)
+            fill_record_field(page, key, value)
         memo300="가"*99+"\n"+"ab"
         upload=page.locator("#personal input[name=upload]")
         files=[dict(name=f"shape-{i}.png",mimeType="image/png",buffer=photo.getvalue()) for i in range(6)]
@@ -232,7 +233,7 @@ def run(directory, output):
         # 261207TT002C_FIX06: 저장 거절과 커밋된 응답 유실을 별도로 재현한다.
         page.goto(base+"#record-new")
         for field,value in dict(name=name,date=month+"-21",course="5K",net="00:29:18").items():
-            page.locator(f'#personal [name="{field}"]').fill(value)
+            fill_record_field(page, field, value)
         initial=count()
         page.route("**/api/record-save",lambda route:route.fulfill(status=503,json={"error":"합성 저장 오류"}))
         register.click();expect(status).to_contain_text("합성 저장 오류")

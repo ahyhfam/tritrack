@@ -146,3 +146,26 @@
   }
   .detail-certificate>.uploaded-certificate img{width:auto;max-width:100%;height:auto;margin-inline:auto}
 }
+
+/* 261212TT001U_FIX04 신규 업로드 미리보기는 화면에 맞는 고정 영역 안에서만 원본 비율로 표시한다. */
+.new-record-preview>.uploaded-certificate{height:min(24rem,60vh);display:grid;place-items:center;grid-template:minmax(0,1fr)/minmax(0,1fr)}
+.new-record-preview>.uploaded-certificate img{width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain}
+/* 261212TT001U_FIX04 PC 날짜 칸 전체를 달력 버튼으로 사용하고 날짜마다 충분한 선택 영역을 제공한다. */
+.calendar-trigger{display:none}
+@media(min-width:701px) and (pointer:fine){
+  #personal .record-date-box input[type=date]{display:none}
+  .calendar-trigger{display:block;width:100%;height:100%;margin:0;text-align:left;background:#f1f1f1;color:#37273e;border:1px solid #b7aabd;border-radius:6px}
+}
+.record-calendar{border:1px solid #cbb9df;border-radius:12px;padding:16px;color:#37273e}
+.record-calendar::backdrop{background:#26152d55}
+.record-calendar>div:first-child{display:flex;align-items:center;justify-content:space-between}
+.record-calendar>div:nth-child(2){display:grid;grid-template-columns:repeat(7,42px);text-align:center;gap:2px;margin:12px 0}
+.record-calendar button{margin:0;min-height:40px}
+.record-calendar button[aria-pressed=true]{outline:2px solid #7045a6}
+
+.calendar-trigger::after{content:"📅";float:right}
+.record-calendar>div:first-child{gap:4px}
+.record-calendar>div:first-child button{padding-inline:9px}
+.record-calendar>div:nth-child(2){justify-content:center}
+.record-calendar button[aria-pressed]{padding:0;white-space:nowrap;background:#f4edf8;color:#442e55}
+.record-calendar button[aria-pressed=true]{background:#7045a6;color:white}

@@ -7,6 +7,7 @@ import shutil
 from PIL import Image
 import pytest
 
+from tests.record_calendar_helper import fill_record_field
 from src.race_manager import Manager
 from src.race_web import handler
 
@@ -34,7 +35,7 @@ def test_three_photos(tmp_path, monkeypatch, mpo):
         page.goto(base+"#record-new")
         form=page.locator("#personal form")
         for k,v in dict(name="합성 대회",date="2026-12-06",course="10K",net="00:50:01").items():
-            form.locator(f"[name={k}]").fill(v)
+            fill_record_field(page, k, v)
         picker=form.locator("[name=upload]")
         files=[photo("red"),photo("lime",mpo),photo("blue")]
         for pos in range(3):

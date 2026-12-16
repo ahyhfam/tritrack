@@ -9,6 +9,7 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from tests.record_calendar_helper import choose_date, fill_record_field
 from src.race_manager import Manager
 from src.race_web import handler
 
@@ -16,6 +17,17 @@ from src.race_web import handler
 def check_date(page, form, engine):
     date = form.locator("[name=date]")
     edition = form.locator("[name=edition]")
+    if not date.is_visible():
+        trigger = form.locator(".calendar-trigger")
+        choose_date(page, "2026-12-06")
+        trigger.click()
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("Enter")
+        expect(date).to_have_value("2026-12-07")
+        trigger.click()
+        page.keyboard.press("Escape")
+        expect(trigger).to_be_focused()
+        return
     for value in ("", "2026-12-06"):
         date.fill(value)
         expect(date).to_have_value(value)
@@ -59,7 +71,7 @@ def run(output, mobile_engine):
                 form=page.locator("#personal form")
                 check_date(page,form,engine)
                 for key,value in dict(name="한강 겨울 달리기",edition="제3회",date="2026-12-06",course="10 km",bib="1206",net="00:52:10",memo="겨울 강변을 달린 합성 기록입니다.").items():
-                    form.locator(f"[name={key}]").fill(value)
+                    fill_record_field(page, key, value)
                 capture("register")
                 cancel=page.get_by_role("link",name="취소",exact=True)
                 def appearance(control):
