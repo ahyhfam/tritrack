@@ -25,7 +25,17 @@ def test_registration_calendar_and_preview(tmp_path, monkeypatch, width, touch):
         page.get_by_role("link", name="＋ 기록 등록").click()
         form = page.locator("#personal form")
         native = form.locator("input[name=date]")
-        assert native.is_visible() == touch
+        capabilities = page.evaluate("""() => ({
+            width: innerWidth,
+            touchPoints: navigator.maxTouchPoints,
+            finePointer: matchMedia('(pointer: fine)').matches,
+            coarsePointer: matchMedia('(any-pointer: coarse)').matches,
+            hover: matchMedia('(hover: hover)').matches,
+        })""")
+        trigger = form.locator(".calendar-trigger")
+        assert (capabilities["touchPoints"] > 0) == touch, capabilities
+        assert native.is_visible() == touch, capabilities
+        assert trigger.is_visible() != touch, capabilities
         choose_date(page, "2026-12-31")
         for key, value in dict(name="가상 겨울 달리기", course="10 km", net="00:50:00", memo="합성 기록").items():
             form.locator(f"[name={key}]").fill(value)
@@ -55,6 +65,8 @@ def test_registration_calendar_and_preview(tmp_path, monkeypatch, width, touch):
         edit = page.get_by_role("link", name="기록 수정", exact=True)
         edit.click()
         expect(native).to_have_value("2026-12-31")
+        assert native.is_visible() == touch, capabilities
+        assert trigger.is_visible() != touch, capabilities
         if not touch:
             trigger = form.locator(".calendar-trigger")
             trigger.click(position={"x": 8, "y": 10})

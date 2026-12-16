@@ -153,8 +153,8 @@
 /* 261212TT001U_FIX04 PC 날짜 칸 전체를 달력 버튼으로 사용하고 날짜마다 충분한 선택 영역을 제공한다. */
 .calendar-trigger{display:none}
 @media(min-width:701px) and (pointer:fine){
-  #personal .record-date-box input[type=date]{display:none}
-  .calendar-trigger{display:block;width:100%;height:100%;margin:0;text-align:left;background:#f1f1f1;color:#37273e;border:1px solid #b7aabd;border-radius:6px}
+  #personal .record-date-box.desktop-calendar-capable input[type=date]{display:none}
+  .desktop-calendar-capable .calendar-trigger{display:block;width:100%;height:100%;margin:0;text-align:left;background:#f1f1f1;color:#37273e;border:1px solid #b7aabd;border-radius:6px}
 }
 .record-calendar{border:1px solid #cbb9df;border-radius:12px;padding:16px;color:#37273e}
 .record-calendar::backdrop{background:#26152d55}

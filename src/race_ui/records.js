@@ -354,6 +354,8 @@
       for(const [key,input] of Object.entries(inputs))if(input.type!=="file")input.value=original[key] || "";
       memo.oninput();
     }
+    // 261212TT001U_FIX04: 마우스를 연결한 터치 기기에서도 기본 달력을 유지한다.
+    if (navigator.maxTouchPoints === 0) dateBox.classList.add("desktop-calendar-capable");
     const dateTrigger = desktopCalendar(dateInput, dateBox);
     if (!original) preview.className = "new-record-preview";
     const submit=el("button",original?"미리보기":"기록 등록");
