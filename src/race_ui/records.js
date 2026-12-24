@@ -5,7 +5,7 @@
   let month = today().slice(0,7), generation = 0;
   const titleAssets = new Map([
     ["월별 대회 캘린더","calendar"], ["코스별 모집 정원","capacity"], ["접수 현황","registration"],
-    ["장비 가격","equipment"], ["최근 대회기록","recent"]
+    ["최근 대회기록","recent"]
   ]);
   const section = title => {
     const box = el("section"); box.className="panel record-panel";
@@ -441,7 +441,7 @@
   }
   function dashboard(all,records) {
     const calendar=section("월별 대회 캘린더"),controls=el("div"),days=el("div"),uncertain=new Set();
-    const capacity=section("코스별 모집 정원"),states=section("접수 현황"),gear=section("장비 가격"),recent=section("최근 대회기록");
+    const capacity=section("코스별 모집 정원"),states=section("접수 현황"),recent=section("최근 대회기록");
     states.dataset.artwork="shoe";
     const current=el("div"),applied=el("div");
     for(const [title,box,kind] of [["공식 접수 중",current,"official"],["내가 신청한 대회",applied,"applied"]]){
@@ -493,8 +493,8 @@
     const max=Math.max(1,...bars.map(([,v])=>Number(v)||0));
     for(const [label,value] of bars){const row=el("p",label+" · ");if(Number.isInteger(value)&&value>0){const bar=el("progress");bar.max=max;bar.value=value;row.append(bar," "+value+"명");}else row.append("미공개");capacity.append(row);}
     if(!bars.length)capacity.append(el("p","이달에 개최되는 대회가 없습니다."));
-    gear.append(el("p","준비 중"));const cards=el("div");cards.className="record-cards recent-track";cards.append(...records.map(card));recent.append(records.length?cards:el("p","등록된 기록이 없습니다."));
-    const pair=el("div");pair.className="record-grid";pair.append(capacity,states);root.append(calendar,pair,gear,recent);
+    const cards=el("div");cards.className="record-cards recent-track";cards.append(...records.map(card));recent.append(records.length?cards:el("p","등록된 기록이 없습니다."));
+    const pair=el("div");pair.className="record-grid";pair.append(capacity,states);root.append(calendar,pair,recent);
   }
   const savedViews=new Map();
   let visibleRoute;

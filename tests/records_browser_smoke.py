@@ -146,7 +146,12 @@ def run(directory, output):
         for width in [1280,768,375]:
             page.set_viewport_size(dict(width=width,height=900))
             for route,title,filename in [(base+"#dashboard","월별 대회 캘린더","dashboard"),(detail,"대회 기록증","detail")]:
-                page.goto(route);page.get_by_role("heading",name=title,exact=True).wait_for()
+                if filename=="dashboard":
+                    page.locator(".masthead .brand").click()
+                else:
+                    page.locator(".recent-track .record-card").first.click()
+                page.wait_for_url(route)
+                page.get_by_role("heading",name=title,exact=True).wait_for()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 hero = page.locator(".masthead .hero-art")
                 hero.evaluate("img=>img.decode()")
@@ -160,7 +165,13 @@ def run(directory, output):
                     assert "미공개" in page.locator("#personal").inner_text()
                     assert page.locator("progress").count()==1
                     assert page.locator('[data-artwork="shoe"]').evaluate('e => getComputedStyle(e, "::after").backgroundImage.includes("registration-shoe.png")')
-                    assert page.locator("[data-title-asset]").count() == 5
+                    expect(page.locator("#personal [data-title-asset]")).to_have_text([
+                        "월별 대회 캘린더", "코스별 모집 정원", "접수 현황", "최근 대회기록",
+                    ])
+                    expect(page.locator("#personal")).not_to_contain_text("장비 가격")
+                    expect(page.locator("#personal")).not_to_contain_text("준비 중")
+                    expect(page.locator(".race-day").first).to_have_attribute("href",guide)
+                    expect(page.locator(".window").first).to_have_attribute("href",guide)
                     assert page.get_by_role("heading",name="내가 신청한 대회").locator("xpath=following-sibling::div[1]").get_by_text(name).count()
                     page.get_by_role("button",name="이전 달").click()
                     page.locator(".window").first.wait_for()

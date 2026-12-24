@@ -15,7 +15,6 @@
 .record-panel h2[data-title-asset="calendar"]::before{background-image:url("/approved-002c/icon-calendar.png")}
 .record-panel h2[data-title-asset="capacity"]::before{background-image:url("/approved-002c/icon-quotas.png")}
 .record-panel h2[data-title-asset="registration"]::before{background-image:url("/approved-002c/icon-registration.png")}
-.record-panel h2[data-title-asset="equipment"]::before{width:34px;background-image:url("/approved-002c/icon-gear.png")}
 .record-panel h2[data-title-asset="recent"]::before{background-image:url("/approved-002c/icon-recent-records.png")}
 .record-panel[data-artwork="shoe"]{position:relative}
 .record-panel[data-artwork="shoe"] h2{padding-right:86px}
